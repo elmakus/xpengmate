@@ -6,6 +6,7 @@ defmodule TeslaMate.Log.Position do
 
   schema "positions" do
     field :date, :utc_datetime_usec
+    field :gps_as_of, :utc_datetime_usec
     field :latitude, :decimal, read_after_writes: true
     field :longitude, :decimal, read_after_writes: true
     field :elevation, :integer
@@ -44,6 +45,7 @@ defmodule TeslaMate.Log.Position do
     |> cast(attrs, [
       :car_id,
       :date,
+      :gps_as_of,
       :latitude,
       :longitude,
       :elevation,
@@ -71,8 +73,21 @@ defmodule TeslaMate.Log.Position do
       :tpms_pressure_rl,
       :tpms_pressure_rr
     ])
-    |> validate_required([:car_id, :date, :latitude, :longitude])
+    |> validate_required([:car_id, :date])
+    |> validate_coordinates()
+    |> validate_number(:latitude, greater_than_or_equal_to: -90, less_than_or_equal_to: 90)
+    |> validate_number(:longitude, greater_than_or_equal_to: -180, less_than_or_equal_to: 180)
+    |> check_constraint(:latitude, name: :positions_coordinate_pair)
     |> foreign_key_constraint(:car_id)
     |> foreign_key_constraint(:drive_id)
+  end
+
+  defp validate_coordinates(changeset) do
+    case {get_field(changeset, :latitude), get_field(changeset, :longitude)} do
+      {nil, nil} -> changeset
+      {nil, _} -> add_error(changeset, :latitude, "must accompany longitude")
+      {_, nil} -> add_error(changeset, :longitude, "must accompany latitude")
+      _ -> changeset
+    end
   end
 end

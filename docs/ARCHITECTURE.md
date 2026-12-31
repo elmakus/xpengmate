@@ -274,3 +274,11 @@ The importer stops at the earliest live-logged row (or at a configured cutoff) s
 the two writers never describe the same minute. Re-running it is idempotent: each
 imported object is recorded by its natural key in `xpengmate_import`, and the
 TeslaMate rows are re-created only when that key is new.
+
+XPENG GPS evidence: REST uses the independently acquired `drive_state.gps_as_of`
+(Unix seconds) with a complete coordinate pair. The millisecond frame timestamp
+alone is not a fix. Inside a drive, a late fix keeps its own time and can be
+accepted once if it falls inside observed drive coverage. Unknown clock, a
+pre-drive/repeated fix, or the standard stream without a fix clock yields
+nonlocation measurements only. Native/HA frames without independently timed
+coordinates cannot establish a route. Legacy stored coordinates are not deleted.
