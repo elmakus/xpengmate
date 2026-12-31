@@ -102,6 +102,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
 
       assert position == %{
                latitude: 42.1,
+               est_battery_range_km: 321.87,
                longitude: 42.0,
                speed: 16,
                battery_level: 60,
@@ -609,6 +610,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
 
     assert position == %{
              latitude: 42.1,
+               est_battery_range_km: 321.87,
              longitude: 42.0,
              speed: 80,
              battery_level: 60,
