@@ -582,6 +582,12 @@ defmodule TeslaMate.Characterization do
 
     input = read_scenario(pair)
     expected = pair.golden_path |> File.read!() |> Jason.decode!()
+    # Pre-migration golden rows have no independent fix timestamp. Missing here
+    # means NULL, never the telemetry time; an unexpected non-NULL fix still fails.
+    expected = update_in(expected, ["database", "positions"], fn rows ->
+      Enum.map(rows, &Map.put_new(&1, "gps_as_of", nil))
+    end)
+
     actual = replay(input, :compare)
     assert_equivalent(expected, actual, pair.name, input)
   end

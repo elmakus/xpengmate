@@ -89,7 +89,7 @@ defmodule TeslaMate.Terrain.UpdatePositionsTest do
       Log.insert_position(car, %{date: DateTime.utc_now(), latitude: 69, longitude: 69})
 
     {:ok, _pos} =
-      Log.insert_position(car, %{date: DateTime.utc_now(), latitude: 99, longitude: 99})
+      Log.insert_position(car, %{date: DateTime.utc_now(), latitude: 89, longitude: 99})
 
     :ok =
       start_terrain(name, %{
