@@ -22,6 +22,7 @@ a drive is logged even when the integration never says ``Active``.
 
 from __future__ import annotations
 
+from datetime import datetime
 import logging
 import time
 from typing import Any
@@ -103,6 +104,7 @@ class SleepStatus:
         self._value: float | None = None
         self._fetched_at = 0.0
         self._error: str | None = None
+        self._confirmed = None
         self.raw_status: str | None = None
         self._asleep: bool | None = None
 
@@ -113,6 +115,13 @@ class SleepStatus:
     @property
     def is_asleep(self) -> bool | None:
         return self._asleep
+
+    @property
+    def confirmed(self):
+        if self._error or self._confirmed is None:
+            return None
+        state, when = self._confirmed
+        return (state, when) if time.monotonic() - when <= max(60., self._ttl * 2) else None
 
     @property
     def last_error(self) -> str | None:
@@ -158,6 +167,18 @@ class SleepStatus:
         self._error = None
         await self._async_check_telemetry()
         self._apply(value)
+        self._confirmed = None
+        if value in ("asleep", "sleeping", "sleep", "active") and not self._awake_held():
+            try:
+                dt = datetime.fromisoformat(payload.get("last_reported") or payload["last_updated"])
+                if dt.tzinfo is not None:
+                    age = time.time() - dt.timestamp()
+                    if age >= 0:
+                        self._confirmed = (value != "active", time.monotonic() - age)
+            except (KeyError, ValueError, TypeError, OverflowError):
+                pass
+        elif self._awake_held():
+            self._confirmed = (False, self._awake_until - self._awake_hold)
         return self.raw_status
 
     async def _async_check_telemetry(self) -> None:

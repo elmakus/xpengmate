@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from typing import Any
 
@@ -77,6 +78,9 @@ class ProviderProxy:
         #: more reliable awake/asleep signal than telemetry age.
         self._sleep_status = sleep_status
         self._upstream_data_age: float | None = None
+        self._data_at: float | None = None
+        self._last_frame_ms = 0.0
+        self._frame_at: float | None = None
         self._upstream_state: str | None = None
         self._reported_state: str | None = None
         self._state_task: asyncio.Task[None] | None = None
@@ -179,10 +183,10 @@ class ProviderProxy:
                 "requests": self.requests,
                 "stream_frames": self.frames,
                 "last_error": self._last_error,
-                "reported_state": self._reported_state,
+                "reported_state": self.reported_state(),
                 "polling_status": getattr(self._sleep_status, "raw_status", None),
                 "polling_asleep": getattr(self._sleep_status, "is_asleep", None),
-                "data_age_seconds": self._upstream_data_age,
+                "data_age_seconds": self.data_age,
                 "asleep_after_seconds": self._asleep_after,
             }
         )
@@ -213,12 +217,7 @@ class ProviderProxy:
                     if response.status == 200:
                         payload = await response.json()
                         body = payload.get("body") if isinstance(payload.get("body"), dict) else payload
-                        age = body.get("data_age_seconds")
-                        if isinstance(age, (int, float)):
-                            self._upstream_data_age = float(age)
-                        state = body.get("state") or payload.get("state")
-                        if isinstance(state, str):
-                            self._upstream_state = state
+                        self._note_health(body)
                 reported = self.reported_state()
                 if reported != self._reported_state:
                     _LOGGER.info(
@@ -236,24 +235,49 @@ class ProviderProxy:
                 _LOGGER.debug("relay state poll failed: %s", exc)
             await asyncio.sleep(20)
 
-    def reported_state(self) -> str | None:
-        """The state TeslaMate should see: parked silence becomes asleep.
+    @property
+    def data_age(self):
+        return None if self._data_at is None else max(0., time.monotonic() - self._data_at)
 
-        Charging or driving telemetry refreshes the upstream data age, so those
-        stay online without an explicit check here.
-        """
-        upstream = self._upstream_state or "online"
-        if upstream == "offline":
-            return "offline"
-        if self._sleep_status is not None:
-            asleep = getattr(self._sleep_status, "is_asleep", None)
-            if asleep is True:
-                return "asleep"
-            if asleep is False:
+    def _note_health(self, body):
+        if not isinstance(body, dict) or body.get("ok") is False:
+            return
+        age, state = body.get("data_age_seconds"), body.get("state")
+        if type(age) not in (float,int) or not math.isfinite(age) or age < 0:
+            return
+        if age != self._upstream_data_age:
+            self._upstream_data_age = age
+            # A cached provider response can arrive after a newer stream item.
+            self._data_at = max(time.monotonic()-age, self._data_at or -math.inf)
+        self._upstream_state = state if state in ("online","driving","charging","asleep","offline") else None
+
+    def _note_frame(self, timestamp):
+        try:
+            stamp = float(timestamp)
+        except (ValueError, TypeError):
+            return
+        age = time.time() - stamp / 1000.
+        if not math.isfinite(stamp) or stamp <= self._last_frame_ms or not 0 <= age <= self._asleep_after:
+            return
+        self._last_frame_ms = stamp
+        self._frame_at = time.monotonic()-age
+        self._data_at = max(self._frame_at, self._data_at or -math.inf)
+
+    def reported_state(self) -> str | None:
+        """Silence is an observation about this relay, not a power state."""
+        evidence = getattr(self._sleep_status, "confirmed", None)
+        if evidence is not None:
+            asleep, when = evidence
+            if self._frame_at is None or when > self._frame_at:
+                return "asleep" if asleep else "online"
+        if self._frame_at is not None and time.monotonic()-self._frame_at <= self._asleep_after:
+            return "online"
+        if self.data_age is not None and self.data_age <= self._asleep_after:
+            if self._upstream_state in ("online","driving","charging"):
                 return "online"
-        if self._upstream_data_age is not None and self._upstream_data_age > self._asleep_after:
-            return "asleep"
-        return upstream
+            if self._upstream_state in ("offline","asleep"):
+                return self._upstream_state
+        return None
 
     async def _forward_json_with_state(
         self, path: str, query: str = ""
@@ -338,14 +362,8 @@ class ProviderProxy:
     async def _forward_vehicle_data(self, request: "web.Request") -> "web.Response":
         if not self._authorized(request):
             return self._unauthorized()
-        # A real Tesla answers vehicle_data on a sleeping car with HTTP 408
-        # {"error": "vehicle unavailable: ..."}; TeslaMate keys its asleep
-        # transition off exactly that, so a parked car must not keep serving
-        # last-known data here.
-        if self.reported_state() == "asleep":
-            return web.json_response(
-                {"error": "vehicle unavailable: car is asleep"}, status=408
-            )
+        # Forward even when the last status was asleep: this read may be the
+        # first evidence of wake. A genuine upstream 408 is passed through.
         vehicle_id = request.match_info["vehicle_id"]
         path = f"/api/1/vehicles/{vehicle_id}/vehicle_data"
         self.requests += 1
@@ -393,11 +411,14 @@ class ProviderProxy:
                 value = await self._outside_temp.async_get()
             except Exception:  # noqa: BLE001
                 value = None
-        if value is None and b'"charge_state"' not in body and b'"car_version"' not in body:
-            return body
         try:
             payload = json.loads(body)
             vehicle = payload["response"] if isinstance(payload.get("response"), dict) else payload
+            for block, measurement in (("drive_state","speed"),("charge_state","battery_level"),
+                                       ("vehicle_state","odometer")):
+                record = vehicle.get(block)
+                if isinstance(record,dict) and record.get(measurement) is not None:
+                    self._note_frame(record.get("timestamp"))
             changed = False
             charge = vehicle.get("charge_state")
             if isinstance(charge, dict) and normalise_charge_state(charge):
@@ -490,6 +511,14 @@ class ProviderProxy:
         async for message in ws_upstream:
             if message.type == aiohttp.WSMsgType.TEXT:
                 self.frames += 1
+                try:
+                    frame = json.loads(message.data)
+                    if isinstance(frame, dict) and frame.get("msg_type") == "data:update":
+                        stamp, _, fields = str(frame.get("value","")).partition(",")
+                        if fields.strip(", "):
+                            self._note_frame(stamp)
+                except (ValueError, TypeError):
+                    pass
                 await ws_client.send_str(message.data)
             elif message.type in (
                 aiohttp.WSMsgType.CLOSE,
