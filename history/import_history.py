@@ -33,6 +33,9 @@ import zlib
 from typing import Any, Iterable, Sequence
 
 import psycopg
+from psycopg.types.json import Jsonb
+
+from charge_curve import measurement, validated
 
 from export_parser import validate_destinations
 import export_enrich
@@ -390,7 +393,9 @@ class Store:
         sessions: list[dict[str, Any]],
         position_times: list[tuple[dt.datetime, int]],
         skip: list[tuple],
+        *, curve_source="supabase",
     ) -> list[tuple[dict[str, Any], int]]:
+        validate_session_curves(sessions)
         times = [item[0] for item in position_times]
         inserted = 0
         created: list[tuple[dict[str, Any], int]] = []
@@ -440,99 +445,38 @@ class Store:
                 self.remember("charging_process", key, process_id)
                 created.append((session, process_id))
                 inserted += 1
+        # Each session and its raw evidence commit together.
+        self.insert_charge_samples(created, source=curve_source)
         self.conn.commit()
         _LOGGER.info("Imported %d charging processes", inserted)
         return created
 
-    def insert_charge_samples(
-        self, created: list[tuple[dict[str, Any], int]]
-    ) -> int:
-        """Replay each session's power curve into TeslaMate's `charges` table.
-
-        EVConduit keeps a decimated copy of the export's 1 Hz charge series on the
-        session row (`curve`: parallel arrays of seconds-from-start, pack amp,
-        SoC, pack volt, wall-side kW, pack temperature, and the stride). That is
-        the only surviving shape of the charge detail after the export zip ages
-        out, and it is exactly what TeslaMate's charge graph needs.
-
-        `charges.charge_energy_added` is a running total integrated from the
-        wall-side power; TeslaMate's own logger writes the car's cumulative
-        figure here. `charger_power`/`charger_voltage`/`charger_actual_current`
-        are measured at the pack, which is the only place XPENG reports them.
-        """
-        inserted = 0
-        with self.conn.cursor() as cur:
-            for session, process_id in created:
-                curve = session.get("curve")
-                if not isinstance(curve, dict):
-                    continue
-                seconds = curve.get("t") or []
-                power = curve.get("input_kw") or []
-                soc = curve.get("soc") or []
-                volt = curve.get("volt") or []
-                amp = curve.get("amp") or []
-                if len(seconds) < 2 or len(power) != len(seconds):
-                    continue
-                start = naive_utc(session.get("started_at"))
-                if start is None:
-                    continue
-                peak = max((as_float(v) or 0.0) for v in power)
-                fast = bool(session.get("is_dc_fast")) or peak >= 20
-                # TeslaMate classifies a session AC/DC from the mode of
-                # charger_phases across its samples; a fast charger has no
-                # phases (NULL), an AC session reports at least one phase.
-                # Without this every re-sync marked all sessions as DC again.
-                phases = None if fast else 1
-                cumulative = 0.0
-                previous_t: float | None = None
-                for index, t_value in enumerate(seconds):
-                    try:
-                        t_now = float(t_value)
-                    except (TypeError, ValueError):
-                        continue
-                    kw = as_float(power[index])
-                    if kw is None:
-                        previous_t = t_now
-                        continue
-                    if previous_t is not None and t_now > previous_t:
-                        cumulative += max(0.0, kw) * (t_now - previous_t) / 3600.0
-                    previous_t = t_now
-                    when = start + dt.timedelta(seconds=t_now)
-                    level = as_int(soc[index] if index < len(soc) else None)
-                    cur.execute(
-                        """
-                        INSERT INTO charges
-                            (date, battery_level, usable_battery_level,
-                             charge_energy_added, charger_power, charger_actual_current,
-                             charger_voltage, charger_phases, ideal_battery_range_km,
-                             rated_battery_range_km, outside_temp, fast_charger_present,
-                             fast_charger_brand, fast_charger_type, conn_charge_cable,
-                             charging_process_id)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                        """,
-                        (
-                            when,
-                            level,
-                            level,
-                            round(cumulative, 2),
-                            max(0, as_int(kw) or 0),
-                            abs(as_int(amp[index])) if index < len(amp) else None,
-                            as_int(volt[index]) if index < len(volt) else None,
-                            phases,
-                            None,
-                            None,
-                            None,
-                            fast,
-                            None,
-                            None,
-                            None,
-                            process_id,
-                        ),
-                    )
-                    inserted += 1
-        self.conn.commit()
-        _LOGGER.info("Imported %d charge samples", inserted)
-        return inserted
+    def insert_charge_samples(self, created, *, source="supabase") -> int:
+        """Retain only source observations. No EVConduit signed pack/cadence contract is established."""
+        if source not in ("api", "supabase"):
+            raise ValueError("unknown charge curve source")
+        for session, process_id in created:
+            if session.get("curve") is None:
+                continue
+            start, end = naive_utc(session["started_at"]), naive_utc(session["ended_at"])
+            curve = validated(session["curve"], (end-start).total_seconds())
+            key = getattr(self, "scope", "") + self.vin + ":" + start.isoformat()
+            target = self.conn.execute("""
+                SELECT p.id FROM charging_processes p JOIN xpengmate_import i ON i.target_id=p.id
+                WHERE p.id=%s AND p.car_id=%s AND p.start_date=%s AND p.end_date=%s
+                AND i.kind='charging_process' AND i.source_key=%s FOR UPDATE OF p
+                """, (process_id, self.car_id, start, end, key)).fetchone()
+            if not target:
+                raise ValueError("raw charge curve target is not an owned matching session")
+            row = self.conn.execute("""
+                SELECT source,samples FROM xpengmate_evconduit_curve WHERE charging_process_id=%s
+                """, (process_id,)).fetchone()
+            if row is None:
+                self.conn.execute("INSERT INTO xpengmate_evconduit_curve VALUES (%s,%s,%s)",
+                                  (process_id, source, Jsonb(curve)))
+            elif row != (source, curve):
+                raise ValueError("conflicting raw charge curve; previous evidence retained")
+        return 0  # Number of compatible synthetic TeslaMate charges inserted: always zero.
 
     def import_tyre_pressures(self, readings: list[dict[str, Any]]) -> int:
         """Attach the hourly TPMS readings to the nearest position.
@@ -634,6 +578,18 @@ class Store:
         self.conn.commit()
         _LOGGER.info("Imported %d states", inserted)
         return inserted
+
+
+def validate_session_curves(sessions):
+    for session in sessions:
+        for field in ("energy_input_kwh", "energy_dc_kwh"):
+            measurement(session.get(field))
+        if session.get("curve") is None:
+            continue
+        start, end = naive_utc(session.get("started_at")), naive_utc(session.get("ended_at"))
+        if start is None or end is None or end < start:
+            raise ValueError("raw charge curve requires a closed session")
+        validated(session["curve"], (end-start).total_seconds())
 
 
 # -- geometry/time helpers -----------------------------------
@@ -760,15 +716,15 @@ def run(args: argparse.Namespace) -> int:
             matched = export_enrich.enrich(store, export_zip)
             _LOGGER.info("Export joined onto %d positions", matched)
             return 0
-        if not args.no_rebuild:
-            removed = store.forget(
-                ["charging_process", "drive", "position", "state"]
-            )
-            _LOGGER.info("Removed %d rows from the previous import", removed)
-
         trips = api.trips(vin)
         sessions = api.charging_sessions(vin)
         positions = api.positions(vin)
+        validate_session_curves(sessions)
+        if any(s.get("curve") is not None for s in sessions):
+            store.conn.execute("SELECT charging_process_id FROM xpengmate_evconduit_curve LIMIT 0")
+        if not args.no_rebuild:
+            removed = store.forget(["charging_process", "drive", "position", "state"])
+            _LOGGER.info("Removed %d rows from the previous import", removed)
 
         live_drives = store.untracked_drives()
         live_charges = store.untracked_charge_windows()
@@ -784,8 +740,7 @@ def run(args: argparse.Namespace) -> int:
 
         drive_windows = store.insert_drives(trips, live_drives)
         position_times = store.insert_positions(positions, drive_windows, live_positions)
-        created = store.insert_charging_processes(sessions, position_times, live_charges)
-        store.insert_charge_samples(created)
+        store.insert_charging_processes(sessions, position_times, live_charges)
         store.import_tyre_pressures(api.tyre_pressures(vin))
         if export_zip:
             matched = export_enrich.enrich(store, export_zip)
