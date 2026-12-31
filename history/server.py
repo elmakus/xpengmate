@@ -133,47 +133,57 @@ def database_freshness(vin: str) -> dict[str, Any]:
 
 
 async def source_freshness(session: "aiohttp.ClientSession", config: dict[str, Any], vin: str) -> dict[str, Any]:
-    """How current the source itself is, independent of what has been imported."""
+    """A newest event is authoritative only at the end of a complete collection."""
+    mode = config.get("mode") or "unconfigured"
+    count = 0
+    newest = None
     try:
-        if config.get("mode") == "supabase" and config.get("supabase_url"):
+        if mode == "supabase":
             url = config["supabase_url"].rstrip("/") + "/rest/v1/xpeng_trips"
-            headers = {
-                "apikey": config.get("service_key", ""),
-                "Authorization": f"Bearer {config.get('service_key', '')}",
-            }
-            params = {
-                "select": "started_at",
-                "vin": f"eq.{vin}",
-                "order": "started_at.desc",
-                "limit": "1",
-            }
-            async with session.get(url, headers=headers, params=params, timeout=10) as response:
-                rows = await response.json() if response.status == 200 else []
-            newest = rows[0].get("started_at") if rows else None
-            return {"mode": "supabase", "newest_event": newest}
-        if config.get("mode") == "api" and config.get("api_url"):
-            # The data API pages oldest-first; one 1000-row page covers this
-            # account (354 trips), so the last row is the newest event.
+            headers = {"apikey": config["service_key"], "Authorization": "Bearer " + config["service_key"]}
+            params = {"select": "started_at", "vin": f"eq.{vin}", "order": "started_at.desc", "limit": "1"}
+        elif mode == "api":
             base = config["api_url"].rstrip("/")
-            if not base.endswith("/api/v1/xpeng"):
-                base = base + "/api/v1/xpeng"
-            url = base + "/trips"
-            headers = {
-                "Authorization": f"Bearer {config.get('api_key', '')}",
-                "Accept": "application/json",
-                "User-Agent": "XpengMate/4.4 (+https://github.com/xpengtoolkit/xpengmate)",
-            }
+            url = (base if base.endswith("/api/v1/xpeng") else base + "/api/v1/xpeng") + "/trips"
+            headers = {"Authorization": "Bearer " + config["api_key"], "User-Agent": "XpengMate/4.4"}
             params = {"limit": "1000", "vin": vin}
-            async with session.get(
-                url, headers=headers, params=params, timeout=20
-            ) as response:
-                payload = await response.json() if response.status == 200 else {}
-            trips = payload.get("data") or []
-            newest = trips[-1].get("started_at") if trips else None
-            return {"mode": "api", "newest_event": newest, "visible_trips": len(trips)}
-        return {"mode": config.get("mode") or "unconfigured"}
-    except Exception as exc:  # noqa: BLE001
-        return {"mode": config.get("mode") or "unconfigured", "error": str(exc)}
+        else:
+            return {"mode": mode, "complete": False, "error": "source unconfigured"}
+        cursors = set()
+        while True:
+            async with session.get(url, headers=headers, params=params, timeout=20) as response:
+                if response.status != 200:
+                    raise ValueError(f"HTTP {response.status}")
+                body = await response.json()
+            rows = body if mode == "supabase" else body["data"]
+            if not isinstance(rows,list) or isinstance(body,dict) and body.get("error"):
+                raise ValueError("invalid source response")
+            for row in rows:
+                value = datetime.fromisoformat(row["started_at"].replace("Z","+00:00"))
+                if value.tzinfo is None:
+                    raise ValueError("source timestamp has no timezone")
+                if newest is None or value > newest:
+                    newest = value
+            count += len(rows)
+            if mode == "supabase": break
+            pagination = body["pagination"]
+            more = pagination["has_more"]
+            if type(more) is not bool: raise ValueError("invalid cursor state")
+            if not more:
+                if pagination.get("total",count) != count:
+                    raise ValueError("incomplete count")
+                break
+            cursor = pagination.get("next_cursor")
+            if not rows or not isinstance(cursor,str) or not cursor or cursor in cursors:
+                raise ValueError("incomplete pagination")
+            cursors.add(cursor)
+            params = dict(params,cursor=cursor)
+        result = {"mode": mode, "complete": True, "newest_event": newest.astimezone(timezone.utc).isoformat() if newest else None}
+        if mode == "api": result["visible_trips"] = count
+        return result
+    except Exception as exc:
+        # Upstream bodies or request exceptions may contain sensitive details.
+        return {"mode": mode, "complete": False, "error": f"source check failed ({type(exc).__name__})"}
 
 
 def _lag_days(newest: str | None) -> float | None:
@@ -236,6 +246,11 @@ class HistoryService:
                 "database_vs_now": _lag_days(newest_db),
                 "source_vs_now": _lag_days((payload.get("source") or {}).get("newest_event")),
             }
+        stages = [last_run, read_json(EXPORT_LAST_RUN)]
+        payload["ok"] = bool(self.configured and not payload["database"].get("error")
+                             and (payload.get("source") or {}).get("complete")
+                             and all(stage.get("ok") is not False for stage in stages))
+        payload["optional_weather"] = last_run.get("optional_weather", "not_checked")
         if last_run.get("started_at"):
             payload["last_run"]["started_at"] = last_run["started_at"]
         return web.json_response(payload)
@@ -419,7 +434,7 @@ class HistoryService:
                     except ValueError:
                         summary = {}
         except Exception as exc:  # noqa: BLE001
-            log.write(f"export import failed to start: {exc}\n")
+            raise RuntimeError("mandatory export stage failed") from exc
         finally:
             log.close()
         write_json(
@@ -457,14 +472,14 @@ class HistoryService:
 
     async def _run_temperature_backfill(
         self, environment: dict[str, str], log: Any
-    ) -> None:
+    ) -> str:
         """Give historical positions/averages the outside temperature.
 
         Only possible when a Home Assistant URL/token is configured: the values
         come from HA's long-term statistics for the outside-temperature sensor.
         """
-        if not environment.get("XPENG_HA_URL") or not environment.get("XPENG_HA_TOKEN"):
-            return
+        if not all(environment.get(k) for k in ("XPENG_HA_URL","XPENG_HA_TOKEN","XPENG_OUTSIDE_TEMP_ENTITY")):
+            return "not_configured"
         try:
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
@@ -478,8 +493,11 @@ class HistoryService:
             log.write(f"=== temperature backfill finished ({code}) ===\n")
             if code != 0:
                 _LOGGER.warning("temperature backfill failed with %s", code)
+                return "unavailable"
+            return "ok"
         except Exception as exc:  # noqa: BLE001
-            log.write(f"temperature backfill failed to start: {exc}\n")
+            log.write(f"temperature backfill failed to start: {type(exc).__name__}\n")
+            return "unavailable"
 
     async def _run_export_import(
         self, paths: list[str], environment: dict[str, str], log: Any
@@ -498,9 +516,9 @@ class HistoryService:
             code = await process.wait()
             log.write(f"=== export import finished ({code}) ===\n")
             if code != 0:
-                _LOGGER.warning("export import after sync failed with %s", code)
+                raise RuntimeError(f"mandatory export stage failed: {code}")
         except Exception as exc:  # noqa: BLE001
-            log.write(f"export import failed to start: {exc}\n")
+            raise RuntimeError("mandatory export stage failed") from exc
 
     async def _run_import(self) -> None:
         mode = self._config.get("mode") or "supabase"
@@ -534,6 +552,7 @@ class HistoryService:
             )
             command = [sys.executable, "api_import.py"]
         started = _now()
+        optional_weather = "not_checked"
         write_json(LAST_RUN_PATH, {"started_at": started, "ok": None, "mode": mode})
         log = open(LOG_PATH, "a", encoding="utf-8", buffering=1)
         log.write(f"\n=== sync started {started} ({mode}) ===\n")
@@ -571,8 +590,8 @@ class HistoryService:
                 backfill_code = await backfill.wait()
                 log.write(f"=== backfill finished ({backfill_code}) ===\n")
                 if backfill_code != 0:
-                    _LOGGER.warning("backfill after sync failed with %s", backfill_code)
-                await self._run_temperature_backfill(environment, log)
+                    raise RuntimeError(f"mandatory backfill failed: {backfill_code}")
+                optional_weather = await self._run_temperature_backfill(environment, log)
         except Exception as exc:  # noqa: BLE001
             log.write(f"sync failed to start: {exc}\n")
             ok = False
@@ -586,6 +605,7 @@ class HistoryService:
                 "finished_at": finished,
                 "ok": ok,
                 "mode": mode,
+                "optional_weather": optional_weather,
                 "log_tail": _tail(LOG_PATH, 4000),
             },
         )

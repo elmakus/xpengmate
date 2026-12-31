@@ -10,6 +10,8 @@ therefore what the drive/charge temperature averages use.
 
 from __future__ import annotations
 
+import math
+import datetime as dt
 import logging
 import time
 from typing import Any
@@ -45,6 +47,7 @@ class OutsideTemperature:
         self._session: "aiohttp.ClientSession | None" = None
         self._value: float | None = None
         self._fetched_at = 0.0
+        self.observed_at: str | None = None
         self._error: str | None = None
 
     @property
@@ -53,7 +56,7 @@ class OutsideTemperature:
 
     @property
     def celsius(self) -> float | None:
-        return self._value
+        return self._value if time.monotonic() - self._fetched_at <= 2 * self._ttl else None
 
     @property
     def last_error(self) -> str | None:
@@ -79,7 +82,7 @@ class OutsideTemperature:
         if self._session is None:
             await self.async_start()
         if self._session is None:
-            return self._value
+            return self.celsius
         url = f"{self.ha_url}/api/states/{self.entity_id}"
         try:
             async with self._session.get(
@@ -87,18 +90,24 @@ class OutsideTemperature:
             ) as response:
                 if response.status != 200:
                     self._error = f"HTTP {response.status}"
-                    return self._value
+                    return self.celsius
                 payload: Any = await response.json()
         except Exception as exc:  # noqa: BLE001 - a sensor hiccup must not break the relay
             self._error = str(exc)
             _LOGGER.debug("outside temperature %s unavailable: %s", self.entity_id, exc)
-            return self._value
-        value = _celsius(payload)
+            return self.celsius
+        value = _celsius(payload) if isinstance(payload,dict) and payload.get("entity_id")==self.entity_id else None
+        try:
+            stamp = dt.datetime.fromisoformat((payload.get("last_reported") or payload["last_updated"]).replace("Z","+00:00"))
+            age = (dt.datetime.now(dt.timezone.utc) - stamp).total_seconds()
+            if not 0 <= age <= 2*self._ttl: value = None
+        except (AttributeError,KeyError,TypeError,ValueError): value = None
         if value is None:
             self._error = "sensor has no numeric temperature"
-            return self._value
+            return self.celsius
         self._value = value
-        self._fetched_at = time.monotonic()
+        self.observed_at = stamp.isoformat()
+        self._fetched_at = time.monotonic() - age
         self._error = None
         return value
 
@@ -110,6 +119,8 @@ def _celsius(payload: dict[str, Any]) -> float | None:
     except (TypeError, ValueError):
         return None
     unit = str(attributes.get("unit_of_measurement") or "").lower()
-    if "f" in unit and "c" not in unit:
+    if not math.isfinite(value) or unit not in {"c", "°c", "celsius", "f", "°f", "fahrenheit"}:
+        return None
+    if unit in {"f","°f","fahrenheit"}:
         value = (value - 32.0) * 5.0 / 9.0
     return round(value, 1)
