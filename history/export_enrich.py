@@ -124,7 +124,7 @@ def enrich(store: Any, zip_path: str) -> int:
             UPDATE positions
             SET battery_level = COALESCE(%s, battery_level),
                 usable_battery_level = COALESCE(%s, usable_battery_level),
-                odometer = COALESCE(%s, odometer),
+                odometer = COALESCE(odometer, %s),
                 est_battery_range_km = COALESCE(%s, est_battery_range_km),
                 ideal_battery_range_km = COALESCE(%s, ideal_battery_range_km)
             WHERE id = %s
@@ -144,8 +144,8 @@ def enrich(store: Any, zip_path: str) -> int:
                 end_ideal_range_km   = last.ideal_battery_range_km,
                 start_rated_range_km = first.ideal_battery_range_km,
                 end_rated_range_km   = last.ideal_battery_range_km,
-                start_km = COALESCE(first.odometer, d.start_km),
-                end_km   = COALESCE(last.odometer, d.end_km)
+                start_km = COALESCE(d.start_km, first.odometer),
+                end_km   = COALESCE(d.end_km, last.odometer)
             FROM (
                 SELECT DISTINCT ON (drive_id)
                     drive_id, ideal_battery_range_km, odometer

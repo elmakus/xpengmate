@@ -30,16 +30,17 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from decimal import Decimal
+
 import psycopg
 
 import export_enrich
-from export_parser import Charge, ExportData, MergedExport, Drive, parse_files, validate_destinations
+from export_parser import Charge, ExportData, MergedExport, Drive, parse_for_import, validate_destinations
 from import_history import Store, naive_utc
 
 _LOGGER = logging.getLogger("xpengmate.export_import")
 
-DRIVE_OVERLAP_RATIO = 0.3
-CHARGE_OVERLAP_RATIO = 0.3
+from export_parser import MAX_STEP_SECONDS, DRIVE_SPEED_FLOOR_KMH, CHARGE_POWER_FLOOR_KW
 POSITION_LINK_TOLERANCE_HOURS = 6
 MIN_STATE_SECONDS = 60
 
@@ -73,6 +74,59 @@ def _iso(epoch: int) -> str:
     return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).isoformat()
 
 
+def _fuller_proof(event, samples, drive, anchors, old):
+    """Two independent timestamped live observations, a complete unbroken raw interval and its edges."""
+    if (len(anchors)!=2 or any(x is None for x in anchors) or anchors[0][0]>=anchors[1][0]
+            or anchors[0][1]>=anchors[1][1] or any(x is None for x in old)):
+        return None
+    # Rounded whole-km coincidence is not an identity anchor.
+    if drive and (all(Decimal(str(value))%1==0 for _,value in anchors)
+                  or abs(Decimal(str(old[1]))-Decimal(str(old[0]))-Decimal(str(old[2])))>Decimal("0.001")):
+        return None
+    if (anchors[0][1],anchors[1][1])!=tuple(old[:2]):
+        return None
+    anchor_values={d.replace(tzinfo=dt.timezone.utc).timestamp(): Decimal(str(v)) for d,v in anchors}
+    matched=set()
+    previous=first=last=before=after=None
+    seen_start=seen_end=False
+    trigger, measured = ("speed","odometer") if drive else ("charge_power","soc")
+    floor = DRIVE_SPEED_FLOOR_KMH if drive else CHARGE_POWER_FLOOR_KW
+    for t,row in samples(event.start-MAX_STEP_SECONDS,event.end+MAX_STEP_SECONDS):
+        if trigger in row.get("_conflicts",()) or measured in row.get("_conflicts",()):
+            return None
+        power=row.get(trigger)
+        if power is None:
+            continue
+        if not 0<=power<(255 if drive else 650):
+            return None
+        if t<event.start:
+            before=(t,power<=floor)
+            continue
+        if t>event.end:
+            after=(t,power<=floor)
+            break
+        value=row.get(measured)
+        if power<=floor or value is None or not (0<=value<=(2_000_000 if drive else 100)):
+            return None
+        value=Decimal(str(value))
+        if (previous is not None and not 0<t-previous<=MAX_STEP_SECONDS) or (last is not None and value<last):
+            return None
+        previous=t
+        if t==event.start:
+            first=value; seen_start=True
+        if t==event.end:
+            seen_end=True
+        last=value
+        if t in anchor_values:
+            if value!=anchor_values[t]:
+                return None
+            matched.add(t)
+    if (not before or not before[1] or not after or not after[1] or not seen_start or not seen_end
+            or matched!=anchor_values.keys() or last<=first):
+        return None
+    return first,last
+
+
 class Importer:
     def __init__(self, dsn: str, vin: str, usable_kwh: float) -> None:
         self.store = Store(dsn, vin, usable_kwh)
@@ -80,6 +134,7 @@ class Importer:
         self.imports: list[dict[str, Any]] = []
         self.added_drives = 0
         self.skipped_drives = 0
+        self.held_overlaps = {}
         self.merged_drives = 0
         self.merged_charges = 0
         self._last_drive_id = 0
@@ -179,35 +234,91 @@ class Importer:
 
     # -- drives -----------------------------------------------
 
-    def import_drives(self, drives: list[Drive], existing: list[tuple[int, int, int]]) -> None:
-        export_tracked = self.tracked_export_ids("export-drive")
-        windows = [(start, end, row_id, row_id in export_tracked) for row_id, start, end in existing]
-        for drive in drives:
-            duration = max(1, drive.duration_seconds)
-            overlapping = [
-                (row_id, start, end, is_export)
-                for start, end, row_id, is_export in windows
-                if drive.start <= end and drive.end >= start
-            ]
-            if overlapping:
-                # A longer version from a newer window replaces a truncated one.
-                replace: tuple[int, int, int] | None = None
-                for row_id, start, end, is_export in overlapping:
-                    if is_export and drive.start <= start and drive.end >= end and duration > (end - start):
-                        replace = (row_id, start, end)
-                        break
-                if replace is None:
-                    self.skipped_drives += 1
-                    continue
-                with self.conn.cursor() as cur:
-                    cur.execute("DELETE FROM drives WHERE id = %s", (replace[0],))
-                    cur.execute(
-                        "DELETE FROM xpengmate_import WHERE kind = 'export-drive' AND target_id = %s",
-                        (replace[0],),
-                    )
-                self.merged_drives += 1
-            self._insert_drive(drive)
-            windows.append((drive.start, drive.end, self._last_drive_id, True))
+    def import_drives(self, drives, samples):
+        for event in drives:
+            self._reconcile(event, samples, drive=True)
+
+    def _overlap_rows(self, drive, start, end, *, lock=False):
+        # Only these two internal table names/field sets are permitted.
+        table = "drives" if drive else "charging_processes"
+        fields = "start_km,end_km,distance" if drive else "start_battery_level,end_battery_level"
+        return self.conn.execute(f"""
+            SELECT id,start_date,end_date,{fields} FROM {table}
+            WHERE car_id=%s AND start_date < %s AND
+              (end_date IS NULL OR end_date > %s OR (start_date=end_date AND start_date >= %s))
+            ORDER BY start_date,id
+            """ + (" FOR UPDATE" if lock else ""), (self.store.car_id,end,start,start)).fetchall()
+
+    def _anchors(self, drive, id, start, end, *, lock=False):
+        if drive:
+            query = ("SELECT date,odometer FROM positions WHERE drive_id=%s AND car_id=%s "
+                     "AND odometer IS NOT NULL AND date BETWEEN %s AND %s")
+            args = (id, self.store.car_id, start, end)
+        else:
+            query = ("SELECT date,battery_level FROM charges WHERE charging_process_id=%s "
+                     "AND battery_level IS NOT NULL AND charger_power>0 AND date BETWEEN %s AND %s")
+            args = (id, start, end)
+        return [self.conn.execute(query+" ORDER BY date "+order+",id "+order+" LIMIT 1"+(" FOR SHARE" if lock else ""),args).fetchone()
+                for order in ("ASC","DESC")]
+
+    def _reconcile(self, event, samples, *, drive):
+        start,end = (dt.datetime.fromtimestamp(t,dt.timezone.utc).replace(tzinfo=None) for t in (event.start,event.end))
+        if end<=start:
+            raise ValueError("empty export motion/charging interval")
+        rows = self._overlap_rows(drive,start,end)
+        candidate = rows[0] if len(rows)==1 else None
+        proof = anchors = None
+        if candidate:
+            id,lo,hi,*old=candidate
+            if hi and start<=lo<hi<=end and (start<lo or hi<end):
+                anchors=self._anchors(drive,id,lo,hi)
+                proof=_fuller_proof(event,samples,drive,anchors,old)
+        # Re-read after locking. Native writers do not take our importer advisory
+        # lock. The car row also serializes FK inserts during this short update.
+        self.conn.execute("SELECT id FROM cars WHERE id=%s FOR UPDATE",(self.store.car_id,))
+        locked=self._overlap_rows(drive,start,end,lock=True)
+        if not locked and not rows:
+            return self._insert_drive(event) if drive else self._insert_charge(event)
+        if (proof and locked==rows and anchors==self._anchors(drive,id,lo,hi,lock=True)):
+            if drive:
+                a,b=proof
+                self.conn.execute("""UPDATE drives SET start_date=%s,end_date=%s,start_km=%s,end_km=%s,
+                    distance=%s,duration_min=%s WHERE id=%s AND car_id=%s""",
+                    (start,end,a,b,b-a,round(event.duration_seconds/60),id,self.store.car_id))
+                self.merged_drives+=1
+            else:
+                # Billed energy, price (including zero), addresses and links are untouched.
+                self.conn.execute("""UPDATE charging_processes SET start_date=%s,end_date=%s,
+                    duration_min=%s,start_battery_level=%s,end_battery_level=%s WHERE id=%s AND car_id=%s""",
+                    (start,end,round(event.duration_seconds/60),*proof,id,self.store.car_id))
+                self.merged_charges+=1
+            key=json.dumps([self.store.car_id,id,lo.isoformat(),hi.isoformat(),event.start,event.end,
+                            list(map(str,old)),list(map(str,proof))],separators=(",",":"))
+            self.store.remember("export-drive-summary" if drive else "export-charge-summary",key,id)
+        else:
+            if drive:
+                self.skipped_drives+=1
+            else:
+                self.skipped_charges+=1
+            if len(locked)!=1 or not candidate or candidate[2] is None:
+                why="competing_or_open"
+            elif not (candidate[1]<=start and end<=candidate[2]):
+                why="unproved_containment"
+            elif start==candidate[1] and end==candidate[2] and drive and (
+                    candidate[3] is not None and event.odometer_start is not None and
+                    candidate[3]!=Decimal(str(event.odometer_start)) or
+                    candidate[4] is not None and event.odometer_end is not None and
+                    candidate[4]!=Decimal(str(event.odometer_end))):
+                why="equal_window_conflicting_odometer"
+            elif start==candidate[1] and end==candidate[2] and not drive and (
+                    candidate[3] is not None and event.soc_start is not None and candidate[3]!=event.soc_start
+                    or candidate[4] is not None and event.soc_end is not None and candidate[4]!=event.soc_end):
+                why="equal_window_conflicting_soc"
+            else:
+                why=None  # equal/shorter evidence does not downgrade the existing record
+            if why:
+                self.held_overlaps[why]=self.held_overlaps.get(why,0)+1
+        self.conn.commit()
 
     def _insert_drive(self, drive: Drive) -> None:
         with self.conn.cursor() as cur:
@@ -250,36 +361,9 @@ class Importer:
 
     # -- charges ----------------------------------------------
 
-    def import_charges(self, charges: list[Charge], existing: list[tuple[int, int, int]]) -> None:
-        export_tracked = self.tracked_export_ids("export-charge")
-        windows = [(start, end, row_id, row_id in export_tracked) for row_id, start, end in existing]
-        for charge in charges:
-            duration = max(1, charge.duration_seconds)
-            overlapping = [
-                (row_id, start, end, is_export)
-                for start, end, row_id, is_export in windows
-                if charge.start <= end and charge.end >= start
-            ]
-            if overlapping:
-                replace: tuple[int, int, int] | None = None
-                for row_id, start, end, is_export in overlapping:
-                    if is_export and charge.start <= start and charge.end >= end and duration > (end - start):
-                        replace = (row_id, start, end)
-                        break
-                if replace is None:
-                    self.skipped_charges += 1
-                    continue
-                with self.conn.cursor() as cur:
-                    cur.execute(
-                        "DELETE FROM charging_processes WHERE id = %s", (replace[0],)
-                    )
-                    cur.execute(
-                        "DELETE FROM xpengmate_import WHERE kind = 'export-charge' AND target_id = %s",
-                        (replace[0],),
-                    )
-                self.merged_charges += 1
-            self._insert_charge(charge)
-            windows.append((charge.start, charge.end, self._last_charge_id, True))
+    def import_charges(self, charges, samples):
+        for event in charges:
+            self._reconcile(event, samples, drive=False)
 
     def _nearest_position(self, start_epoch: int) -> int | None:
         with self.conn.cursor() as cur:
@@ -473,6 +557,7 @@ class Importer:
 
     def summary(self) -> dict[str, Any]:
         return {
+            "held_overlaps": self.held_overlaps,
             "added_drives": self.added_drives,
             "skipped_drives": self.skipped_drives,
             "merged_drives": self.merged_drives,
@@ -501,16 +586,12 @@ def import_exports(dsn: str, vin: str, usable_kwh: float, paths: list[str]) -> d
         if not fresh:
             return {"ok": True, "duplicates": len(paths), **importer.summary()}
 
-        merged: MergedExport = parse_files(fresh)
-
-        # The legacy receipt stores integer seconds. Never round its coverage.
-        if any(not float(t).is_integer() for f in merged.files
-               for t in (f.timer_start, f.timer_end) if t is not None):
-            raise ValueError("fractional archive coverage cannot fit the receipt schema")
-        importer.import_drives(merged.drives, importer.existing_windows("drives"))
-        importer.import_charges(
-            merged.charges, importer.existing_windows("charging_processes")
-        )
+        with parse_for_import(fresh, verified_vin=vin.strip().upper()) as (merged, samples):
+            if any(not float(t).is_integer() for f in merged.files
+                   for t in (f.timer_start,f.timer_end) if t is not None):
+                raise ValueError("fractional archive coverage cannot fit the receipt schema")
+            importer.import_drives(merged.drives, samples)
+            importer.import_charges(merged.charges, samples)
         importer.import_states(merged.online)
         importer.import_tyres(merged.tyres)
         importer.enrich_from(fresh)

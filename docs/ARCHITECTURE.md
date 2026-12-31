@@ -274,3 +274,12 @@ The importer stops at the earliest live-logged row (or at a configured cutoff) s
 the two writers never describe the same minute. Re-running it is idempotent: each
 imported object is recorded by its natural key in `xpengmate_import`, and the
 TeslaMate rows are re-created only when that key is new.
+
+For existing live or imported sessions, touching endpoints alone do not overlap.
+A safely proven fuller export can update summary times and measured odometer/SoC
+endpoints **in place**. The car, closed interval, two distinct timestamped live
+observations, continuous compatible source samples and their observed boundaries
+must agree. With gaps, parking/stopping ambiguity, active/competing rows or
+insufficient evidence, keep the current record and report the overlap. Raw
+positions and charges, receipt energy, manual cost and location links are never
+replaced. A summary correction is not ownership of the native row.
