@@ -294,3 +294,11 @@ source export, not in standardized-range columns. On older installations some
 standardized fields may already contain predictions; this change does not
 rewrite those records. Keep a verified database backup before migration; the
 down migration refuses to invent range values for new samples.
+
+On first run choose a data source. Until then only setup is started; no
+native vehicle connection is attempted. Existing installations should verify
+the selected source and their own usable (not gross) capacity. For separate
+engine/history containers set the same explicit `XPENG_USABLE_BATTERY_KWH` in
+their shared environment and make any saved overrides match it. No default
+pack is assumed: without an explicit value, capacity-based estimates remain
+unknown. A damaged engine settings file must be restored rather than ignored.

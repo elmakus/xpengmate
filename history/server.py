@@ -17,6 +17,8 @@ Two sources, deliberately different in what they can reach:
 
 from __future__ import annotations
 
+from capacity import capacity
+
 import asyncio
 import json
 import logging
@@ -269,6 +271,9 @@ class HistoryService:
             return web.json_response(
                 {"error": f"unknown settings: {', '.join(sorted(unknown))}"}, status=400
             )
+        try:
+            if "usable_battery_kwh" in update: capacity(update["usable_battery_kwh"])
+        except ValueError as exc: return web.json_response({"error":str(exc)},status=400)
         for key, value in update.items():
             if value in (None, ""):
                 continue
@@ -389,7 +394,7 @@ class HistoryService:
                 "XPENGMATE_DATABASE_URL": DATABASE_URL,
                 "XPENG_VIN": str(self._config.get("vin") or ""),
                 "XPENG_USABLE_BATTERY_KWH": str(
-                    self._config.get("usable_battery_kwh") or "87.5"
+                    capacity(self._config.get("usable_battery_kwh")) or ""
                 ),
                 "PYTHONUNBUFFERED": "1",
             }
@@ -510,7 +515,7 @@ class HistoryService:
                 "XPENGMATE_DATABASE_URL": DATABASE_URL,
                 "XPENG_VIN": str(self._config.get("vin") or ""),
                 "XPENG_USABLE_BATTERY_KWH": str(
-                    self._config.get("usable_battery_kwh") or "87.5"
+                    capacity(self._config.get("usable_battery_kwh")) or ""
                 ),
                 "XPENG_CAR_NAME": str(self._config.get("car_name") or "XPeng"),
                 "XPENG_EXPORT_ZIP": str(self._config.get("export_zip") or ""),

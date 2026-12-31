@@ -20,6 +20,8 @@ them is worse than leaving the maps empty.
 
 from __future__ import annotations
 
+from capacity import capacity
+
 import argparse
 import datetime as dt
 import hashlib
@@ -538,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--database-url", default=os.environ.get("XPENGMATE_DATABASE_URL", ""))
     parser.add_argument("--vin", default=os.environ.get("XPENG_VIN", ""))
     parser.add_argument(
-        "--usable-kwh", default=os.environ.get("XPENG_USABLE_BATTERY_KWH", "87.5")
+        "--usable-kwh", default=os.environ.get("XPENG_USABLE_BATTERY_KWH")
     )
     args = parser.parse_args(argv)
     logging.basicConfig(
@@ -557,7 +559,7 @@ def main(argv: list[str] | None = None) -> int:
         print("XPENGMATE_DATABASE_URL and XPENG_VIN are required", file=sys.stderr)
         return 2
     summary = import_exports(
-        args.database_url, args.vin, float(args.usable_kwh), paths
+        args.database_url, args.vin, capacity(args.usable_kwh), paths
     )
     print(json.dumps(summary, indent=2, default=str))
     # A single line the service can find unambiguously in the log stream.

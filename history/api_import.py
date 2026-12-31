@@ -12,6 +12,8 @@ TeslaMate rows are identical in shape and the natural-key bookkeeping is shared.
 
 from __future__ import annotations
 
+from capacity import capacity
+
 import logging
 import os
 import sys
@@ -98,7 +100,7 @@ def run() -> int:
                 if curve.get("is_dc_fast") is not None:
                     session["is_dc_fast"] = curve.get("is_dc_fast")
 
-    store = Store(dsn, vin, float(os.environ.get("XPENG_USABLE_BATTERY_KWH", "87.5")))
+    store = Store(dsn, vin, capacity())
     try:
         store.prepare()
         removed = store.forget(["charging_process", "drive", "position", "state"])

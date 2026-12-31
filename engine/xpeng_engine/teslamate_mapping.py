@@ -423,7 +423,7 @@ class Telemetry:
     data_ms: int = 0
     data_age_seconds: float | None = None
     mqtt_connected: bool = True
-    usable_kwh: float = 87.5
+    usable_kwh: float | None = None
     car_version: str | None = None
     outside_temp_c: float | None = None
     #: False only when nothing has ever been received for this VIN (a fresh
@@ -869,7 +869,7 @@ def snapshot_from_coordinator(coordinator: Any) -> Telemetry:
         data_age_seconds=silence,
         has_data=bool(raw) or last_epoch is not None,
         mqtt_connected=bool(poll.get("mqtt_connected", True)),
-        usable_kwh=float(getattr(coordinator, "usable_battery_kwh", 87.5) or 87.5),
+        usable_kwh=getattr(coordinator, "usable_battery_kwh", None),
         car_version=getattr(coordinator, "xos_version", None),
         outside_temp_c=as_float(weather.get("realtimeTemperature")),
     )

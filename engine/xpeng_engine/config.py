@@ -8,6 +8,7 @@ default does.
 from __future__ import annotations
 
 import os
+import math
 from dataclasses import dataclass, field
 
 _TRUE = {"1", "true", "yes", "on"}
@@ -46,11 +47,23 @@ class ConfigError(RuntimeError):
     """A configuration problem that must stop the engine rather than be guessed."""
 
 
+def capacity(value):
+    if value is None or value == "":
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        result = math.nan
+    if isinstance(value,bool) or not math.isfinite(result) or result <= 0:
+        raise ConfigError("usable capacity must be a finite positive number of kWh")
+    return result
+
+
 @dataclass(frozen=True)
 class Config:
     # -- what to log ------------------------------------------------
     vin: str = ""
-    usable_battery_kwh: float = 87.5
+    usable_battery_kwh: float | None = None
 
     # -- where the secrets are --------------------------------------
     cert_dir: str = "/data/certs"
@@ -77,7 +90,7 @@ class Config:
     #: "xpeng"    - authenticate to XPENG's cloud directly (native engine)
     #: "provider" - relay a Tesla-compatible XPENG provider (xpengtoolkit 0.6.16+)
     #: "ha"       - read live telemetry from an XPENG integration's entities
-    source: str = "xpeng"
+    source: str = "setup"
     #: The upstream provider the relay mode points at (usually the integration's
     #: own provider, e.g. http://homeassistant.local:8200).
     upstream_url: str = ""
@@ -133,6 +146,8 @@ class Config:
 
     def validate(self) -> None:
         problems: list[str] = []
+        capacity(self.usable_battery_kwh)
+        if self.source == "setup": return
         if self.source not in ("xpeng", "provider", "ha"):
             problems.append(f"XPENG_SOURCE must be xpeng, provider or ha (got {self.source!r})")
         if self.source == "provider":
@@ -155,6 +170,7 @@ class Config:
                     "(e.g. xpeng_800783)"
                 )
         if self.allow_offline:
+            if problems: raise ConfigError("; ".join(problems))
             return
         if not self.simulate:
             if not self.vin:
@@ -183,7 +199,7 @@ class Config:
 def load_config() -> Config:
     return Config(
         vin=_env("XPENG_VIN"),
-        usable_battery_kwh=_env_float("XPENG_USABLE_BATTERY_KWH", 87.5),
+        usable_battery_kwh=capacity(_env("XPENG_USABLE_BATTERY_KWH")),
         cert_dir=_env("XPENG_CERT_DIR", "/data/certs"),
         tenant_file=_env("XPENG_TENANT_FILE", "/data/secrets/xpeng_tenant.json"),
         token_file=_env("XPENG_TOKEN_FILE", "/data/secrets/xpeng_tokens.json"),
@@ -199,7 +215,7 @@ def load_config() -> Config:
         provider_bind=_env("XPENG_PROVIDER_BIND", "0.0.0.0"),
         provider_port=_env_int("XPENG_PROVIDER_PORT", 8201),
         provider_token=_env("XPENG_PROVIDER_TOKEN"),
-        source=_env("XPENG_SOURCE", "xpeng").lower() or "xpeng",
+        source=_env("XPENG_SOURCE").lower() or "setup",
         upstream_url=_env("XPENG_PROVIDER_UPSTREAM_URL"),
         upstream_token=_env("XPENG_PROVIDER_UPSTREAM_TOKEN"),
         admin_bind=_env("XPENG_ADMIN_BIND", "0.0.0.0"),

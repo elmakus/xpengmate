@@ -142,10 +142,16 @@ class AdminServer:
             )
         if update.get("source") and update["source"] not in ("xpeng", "provider", "ha"):
             return web.json_response({"error": "invalid source"}, status=400)
-        problem = self._validate_effective(update)
+        try:
+            problem = self._validate_effective(update)
+        except runtime.ConfigError as exc:
+            return web.json_response({"error":str(exc)},status=400)
         if problem:
             return web.json_response({"error": problem}, status=400)
-        runtime.write_runtime(self.config.runtime_file, update)
+        try:
+            runtime.write_runtime(self.config.runtime_file, update)
+        except runtime.ConfigError as exc:
+            return web.json_response({"error":str(exc)},status=400)
         _LOGGER.info("settings updated: %s", sorted(update))
         asyncio.get_running_loop().call_later(0.4, self._restart)
         return web.json_response({"ok": True, "restarting": True})
