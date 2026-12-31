@@ -258,7 +258,7 @@ system prompt tells the model so.
   `XPENG_ASLEEP_AFTER` seconds of telemetry silence.
 * **XPENG data exports**: `/xpengmate` uploads zips to the history service,
   `export_parser.py` streams the three 1 Hz CSVs into drives/charges/tyres/states
-  and `merge_exports/1` reconciles overlapping 30-day windows; `export_import.py`
+  and orders overlapping windows on disk before segmenting their unique samples; `export_import.py`
   inserts only what no other source already covers, records each file by sha256,
   and joins the export's SoC/odometer/range onto existing GPS positions.
 * **Proof of the live path without XPENG**: `history/make_sim_frames.py` turns a
@@ -274,3 +274,12 @@ The importer stops at the earliest live-logged row (or at a configured cutoff) s
 the two writers never describe the same minute. Re-running it is idempotent: each
 imported object is recorded by its natural key in `xpengmate_import`, and the
 TeslaMate rows are re-created only when that key is new.
+
+For existing live or imported sessions, touching endpoints alone do not overlap.
+A safely proven fuller export can update summary times and measured odometer/SoC
+endpoints **in place**. The car, closed interval, two distinct timestamped live
+observations, continuous compatible source samples and their observed boundaries
+must agree. With gaps, parking/stopping ambiguity, active/competing rows or
+insufficient evidence, keep the current record and report the overlap. Raw
+positions and charges, receipt energy, manual cost and location links are never
+replaced. A summary correction is not ownership of the native row.
