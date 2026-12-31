@@ -117,6 +117,9 @@ class XpengDataApi:
         updated_since: str | None = None,
     ) -> Iterator[dict[str, Any]]:
         cursor: str | None = None
+        seen = set()
+        received = 0
+        total = None
         while True:
             params: dict[str, Any] = {"cursor": cursor}
             if limit:
@@ -130,16 +133,27 @@ class XpengDataApi:
             if updated_since:
                 params["updated_since"] = updated_since
             payload = self._request(f"/{resource}", params)
-            data = payload.get("data") or []
-            for item in data:
-                if isinstance(item, dict):
-                    yield item
-            pagination = payload.get("pagination") or {}
-            if not pagination.get("has_more"):
+            if not isinstance(payload, dict) or payload.get("error"):
+                raise ApiError(f"{resource}: invalid page")
+            data, pagination = payload.get("data"), payload.get("pagination")
+            if (not isinstance(data, list) or not all(isinstance(row, dict) for row in data)
+                    or not isinstance(pagination, dict) or type(pagination.get("has_more")) is not bool):
+                raise ApiError(f"{resource}: incomplete page")
+            expected = pagination.get("total")
+            if expected is not None:
+                if type(expected) is not int or expected < 0 or total not in (None, expected):
+                    raise ApiError(f"{resource}: inconsistent page count")
+                total = expected
+            received += len(data)
+            yield from data
+            if not pagination["has_more"]:
+                if total is not None and total != received:
+                    raise ApiError(f"{resource}: incomplete collection")
                 break
             cursor = pagination.get("next_cursor")
-            if not cursor:
-                break
+            if not data or not isinstance(cursor, str) or not cursor or cursor in seen:
+                raise ApiError(f"{resource}: pagination did not advance")
+            seen.add(cursor)
             # Stay well under the documented per-key allowance.
             if self.rate_remaining is not None and self.rate_remaining <= 2:
                 time.sleep(self._retry_after_default)
