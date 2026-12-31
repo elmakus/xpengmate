@@ -56,6 +56,28 @@ defmodule TeslaMate.LogDriveTest do
   end
 
   describe "close_drive/2" do
+    test "retains measured distance when the only range is an estimate" do
+      car = car_fixture()
+      {:ok, drive} = Log.start_drive(car)
+
+      for {second, odo, range} <- [{0, 10.0, 210}, {60, 11.0, 211}] do
+        {:ok, _} =
+          Log.insert_position(drive, %{
+            date: DateTime.add(~U[2026-01-01 10:00:00Z], second),
+            latitude: 1.2,
+            longitude: 2.3,
+            odometer: odo,
+            est_battery_range_km: range
+          })
+      end
+
+      assert {:ok, closed} = Log.close_drive(drive, lookup_address: false)
+      assert Repo.get!(Drive, drive.id).duration_min == 1
+      assert closed.distance == 1.0
+      assert is_nil(closed.end_rated_range_km)
+      assert is_nil(closed.end_ideal_range_km)
+    end
+
     test "aggregates drive data" do
       car = car_fixture()
 

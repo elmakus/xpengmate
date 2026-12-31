@@ -552,8 +552,8 @@ def build_charge_state(
     charge_state = {
         "battery_level": soc,
         "usable_battery_level": soc,
-        "battery_range": range_miles,
-        "ideal_battery_range": range_miles,
+        "battery_range": None,
+        "ideal_battery_range": None,
         "est_battery_range": range_miles,
         "charge_limit_soc": limit,
         "charge_limit_soc_std": limit,
@@ -561,8 +561,8 @@ def build_charge_state(
         "charge_limit_soc_max": limit,
         "charging_state": tesla_state,
         "charge_energy_added": energy_added_kwh,
-        "charge_miles_added_rated": range_added_miles,
-        "charge_miles_added_ideal": range_added_miles,
+        "charge_miles_added_rated": None,
+        "charge_miles_added_ideal": None,
         "charger_power": power if power is not None else 0.0,
         "charger_voltage": voltage,
         "charger_actual_current": current,
@@ -913,7 +913,7 @@ def stream_value(snapshot: Telemetry) -> str:
         "est_lng": str(longitude),
         "power": str(_power_kw(snapshot)),
         "shift_state": shift,
-        "range": "" if range_miles is None else str(round_half_up(range_miles)),
+        "range": "",  # XPENG available driving distance is not standardized range.
         "est_range": "" if range_miles is None else str(round_half_up(range_miles)),
         "heading": "" if heading is None else str(round_half_up(heading)),
     }

@@ -425,8 +425,8 @@ class Store:
                         self.car_id,
                         position_id,
                         None,
-                        as_float(session.get("range_start_km")),
-                        as_float(session.get("range_end_km")),
+                        None,
+                        None,
                         None,
                         None,
                         None,
@@ -473,10 +473,6 @@ class Store:
                 start = naive_utc(session.get("started_at"))
                 if start is None:
                     continue
-                range_start = as_float(session.get("range_start_km"))
-                range_end = as_float(session.get("range_end_km"))
-                soc_start = as_float(session.get("soc_start"))
-                soc_end = as_float(session.get("soc_end"))
                 peak = max((as_float(v) or 0.0) for v in power)
                 fast = bool(session.get("is_dc_fast")) or peak >= 20
                 # TeslaMate classifies a session AC/DC from the mode of
@@ -500,11 +496,6 @@ class Store:
                     previous_t = t_now
                     when = start + dt.timedelta(seconds=t_now)
                     level = as_int(soc[index] if index < len(soc) else None)
-                    ideal_range = _interpolate_range(
-                        range_start, range_end, soc_start, soc_end, level
-                    )
-                    if ideal_range is None:
-                        continue
                     cur.execute(
                         """
                         INSERT INTO charges
@@ -525,8 +516,8 @@ class Store:
                             abs(as_int(amp[index])) if index < len(amp) else None,
                             as_int(volt[index]) if index < len(volt) else None,
                             phases,
-                            ideal_range,
-                            ideal_range,
+                            None,
+                            None,
                             None,
                             fast,
                             None,
@@ -640,32 +631,6 @@ class Store:
         self.conn.commit()
         _LOGGER.info("Imported %d states", inserted)
         return inserted
-
-
-def _interpolate_range(
-    range_start: float | None,
-    range_end: float | None,
-    soc_start: float | None,
-    soc_end: float | None,
-    level: int | None,
-) -> float | None:
-    """The range implied by this sample's SoC, between two measured endpoints.
-
-    `charges.ideal_battery_range_km` is NOT NULL in TeslaMate, so a sample
-    without a range cannot be written at all. EVConduit records the range only
-    at the session's ends; between them it moves with SoC, so the interpolation
-    is a straight line between two real measurements. When either end is missing
-    the answer is None and the sample is skipped rather than made up.
-    """
-    if range_start is None or range_end is None:
-        return None
-    if soc_start is None or soc_end is None or soc_start == soc_end:
-        return round(range_start, 2)
-    if level is None:
-        return None
-    fraction = (level - soc_start) / (soc_end - soc_start)
-    fraction = min(1.0, max(0.0, fraction))
-    return round(range_start + (range_end - range_start) * fraction, 2)
 
 
 # -- geometry/time helpers -----------------------------------

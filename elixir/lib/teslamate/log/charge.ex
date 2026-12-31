@@ -58,8 +58,7 @@ defmodule TeslaMate.Log.Charge do
       :date,
       :charging_process_id,
       :charge_energy_added,
-      :charger_power,
-      :ideal_battery_range_km
+      :charger_power
     ])
     |> validate_number(:charger_phases, greater_than: 0)
     |> foreign_key_constraint(:charging_process_id)

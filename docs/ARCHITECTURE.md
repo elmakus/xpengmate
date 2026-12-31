@@ -274,3 +274,15 @@ The importer stops at the earliest live-logged row (or at a configured cutoff) s
 the two writers never describe the same minute. Re-running it is idempotent: each
 imported object is recorded by its natural key in `xpengmate_import`, and the
 TeslaMate rows are re-created only when that key is new.
+
+### XPENG range provenance
+
+The dashboard distance reported by XPENG is a remaining-distance estimate. The
+native provider and raw export pass it only to the estimated-range field. It
+is not a rated or ideal range measurement and is not a capacity, degradation,
+or efficiency observation. A rising estimate during a drive is legitimate.
+Session tables have no estimated-range endpoint columns: these stay in the
+source export, not in standardized-range columns. On older installations some
+standardized fields may already contain predictions; this change does not
+rewrite those records. Keep a verified database backup before migration; the
+down migration refuses to invent range values for new samples.

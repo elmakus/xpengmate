@@ -126,8 +126,10 @@ class OfflineProviderTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(body["charge_state"]["battery_level"], 64)
             # Tesla units: 412 km of range arrives as miles.
             self.assertAlmostEqual(
-                body["charge_state"]["battery_range"], 412.0 / 1.609344, places=1
+                body["charge_state"]["est_battery_range"], 412.0 / 1.609344, places=1
             )
+            self.assertIsNone(body["charge_state"]["ideal_battery_range"])
+            self.assertIsNone(body["charge_state"]["battery_range"])
             self.assertEqual(body["vehicle_state"]["car_version"], "5.9.5")
 
             async with session.ws_connect(
@@ -146,6 +148,8 @@ class OfflineProviderTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(message["msg_type"], "data:update")
                 fields = message["value"].split(",")
                 self.assertEqual(len(fields), 13, message["value"])
+                self.assertEqual(fields[10], "")
+                self.assertEqual(int(fields[11]), round(412 / 1.609344))
 
     async def test_auth_is_required(self) -> None:
         async with aiohttp.ClientSession() as session:

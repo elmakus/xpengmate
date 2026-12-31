@@ -1934,6 +1934,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       power: stream_data.power,
       speed: Convert.mph_to_kmh(stream_data.speed),
       battery_level: stream_data.soc,
+      est_battery_range_km: Convert.miles_to_km(stream_data.est_range, 2),
       elevation: stream_data.elevation,
       odometer: Convert.miles_to_km(stream_data.odometer, 6)
     }

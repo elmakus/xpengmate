@@ -309,10 +309,10 @@ defmodule TeslaMate.Log do
               last_value(p.date) |> over(:w),
               first_value(p.date) |> over(:w)
             ),
-          start_ideal_range_km: -1,
-          end_ideal_range_km: -1,
-          start_rated_range_km: -1,
-          end_rated_range_km: -1,
+          start_ideal_range_km: type(^nil, :decimal),
+          end_ideal_range_km: type(^nil, :decimal),
+          start_rated_range_km: type(^nil, :decimal),
+          end_rated_range_km: type(^nil, :decimal),
           ascent: 0,
           descent: 0
         },
@@ -341,7 +341,7 @@ defmodule TeslaMate.Log do
         ],
         where:
           p.drive_id == ^id and
-            not is_nil(p.ideal_battery_range_km) and
+            (not is_nil(p.ideal_battery_range_km) or not is_nil(p.rated_battery_range_km)) and
             not is_nil(p.odometer),
         limit: 1
 
@@ -372,7 +372,7 @@ defmodule TeslaMate.Log do
 
     query =
       from d0 in subquery(drive_data),
-        join: d1 in subquery(non_streamed_drive_data),
+        left_join: d1 in subquery(non_streamed_drive_data),
         on: true,
         join: e in subquery(elevation_data),
         on: true,
