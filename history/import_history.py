@@ -67,6 +67,32 @@ def naive_utc(value: Any) -> dt.datetime | None:
     return parsed.astimezone(UTC).replace(tzinfo=None)
 
 
+def validated_rows(rows, vin, resource):
+    """Use the same stable time key as the database; conflicting identities stop the snapshot."""
+    primary, by_id = {}, {}
+    for row in rows:
+        if not isinstance(row, dict) or str(row.get("vin") or "").strip().upper() != vin.strip().upper():
+            raise ValueError(f"{resource}: unverified vehicle identity")
+        if resource == "curves":
+            key = row.get("id")
+        else:
+            clock = "recorded_at" if resource in ("tyres", "positions") else "started_at"
+            key = naive_utc(row.get(clock))
+            if resource in ("trips", "sessions", "spans"):
+                end = naive_utc(row.get("ended_at"))
+                if key is None or end is None or end <= key:
+                    raise ValueError(f"{resource}: invalid interval")
+        if key in (None, ""):
+            raise ValueError(f"{resource}: missing stable key")
+        if key in primary and primary[key] != row:
+            raise ValueError(f"{resource}: conflicting rows for a stable key")
+        ident = row.get("id")
+        if ident is not None and by_id.setdefault(str(ident), key) != key:
+            raise ValueError(f"{resource}: conflicting source ID")
+        primary[key] = row
+    return list(primary.values())
+
+
 def as_float(value: Any) -> float | None:
     try:
         if value in (None, ""):

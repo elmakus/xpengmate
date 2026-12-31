@@ -18,7 +18,7 @@ import sys
 from datetime import datetime, timezone
 from typing import Any
 
-from import_history import Store, naive_utc
+from import_history import Store, naive_utc, validated_rows
 from xpeng_api import ApiError, XpengDataApi, build_curve
 
 _LOGGER = logging.getLogger("xpengmate.history.api")
@@ -53,27 +53,16 @@ def run() -> int:
 
     client = XpengDataApi(base_url, api_key)
     try:
-        trips = [trip for trip in client.trips(vin=vin) if _vin_matches(trip, vin)]
-        sessions = [
-            session
-            for session in client.charging_sessions(vin=vin)
-            if _vin_matches(session, vin)
-        ]
-        positions = [
-            point for point in client.positions(vin=vin) if _vin_matches(point, vin, allow_empty=True)
-        ]
-        tyres = [
-            reading
-            for reading in client.tyre_pressures(vin=vin)
-            if _vin_matches(reading, vin)
-        ]
-        curves = [
-            curve for curve in client.charge_curves(vin=vin) if _vin_matches(curve, vin)
-        ]
-        spans = [
-            span for span in client.state_spans(vin=vin) if _vin_matches(span, vin)
-        ]
-    except ApiError as exc:
+        trips = validated_rows(client.trips(vin=vin), vin, "trips")
+        sessions = validated_rows(client.charging_sessions(vin=vin), vin, "sessions")
+        positions = validated_rows(client.positions(vin=vin), vin, "positions")
+        tyres = validated_rows(client.tyre_pressures(vin=vin), vin, "tyres")
+        curves = validated_rows(client.charge_curves(vin=vin), vin, "curves")
+        spans = validated_rows(client.state_spans(vin=vin), vin, "spans")
+        session_ids = {str(s["id"]) for s in sessions if s.get("id") is not None}
+        if any(str(c["id"]) not in session_ids for c in curves):
+            raise ValueError("orphan charge curve")
+    except (ApiError, ValueError) as exc:
         _LOGGER.error("EVConduit data API failed: %s", exc)
         return 1
     _LOGGER.info(
@@ -117,13 +106,6 @@ def run() -> int:
         store.close()
     _LOGGER.info("EVConduit data API import complete")
     return 0
-
-
-def _vin_matches(record: dict[str, Any], vin: str, *, allow_empty: bool = False) -> bool:
-    value = record.get("vin")
-    if value in (None, ""):
-        return allow_empty
-    return str(value).upper() == vin.upper()
 
 
 def main() -> int:
