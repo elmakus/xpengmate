@@ -32,6 +32,7 @@ from typing import Any, Iterable, Sequence
 
 import psycopg
 
+from export_parser import validate_destinations
 import export_enrich
 from evconduit import Evconduit
 
@@ -781,12 +782,15 @@ def run(args: argparse.Namespace) -> int:
     api = Evconduit(supabase_url, service_key)
     store = Store(dsn, vin, float(args.usable_kwh))
     try:
+        if export_zip:
+            export_zip = export_enrich.resolve_zip(export_zip)
+            validate_destinations(store.conn, [export_zip], vin)
         store.prepare()
         if args.enrich_only:
             if not export_zip:
                 print("--enrich-only needs --export-zip / XPENG_EXPORT_ZIP", file=sys.stderr)
                 return 2
-            matched = export_enrich.enrich(store, export_enrich.resolve_zip(export_zip))
+            matched = export_enrich.enrich(store, export_zip)
             _LOGGER.info("Export joined onto %d positions", matched)
             return 0
         if not args.no_rebuild:
@@ -817,7 +821,7 @@ def run(args: argparse.Namespace) -> int:
         store.insert_charge_samples(created)
         store.import_tyre_pressures(api.tyre_pressures(vin))
         if export_zip:
-            matched = export_enrich.enrich(store, export_enrich.resolve_zip(export_zip))
+            matched = export_enrich.enrich(store, export_zip)
             _LOGGER.info("Export joined onto %d positions", matched)
         else:
             _LOGGER.info(

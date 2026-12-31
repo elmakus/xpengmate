@@ -167,6 +167,43 @@ def _members(archive: zipfile.ZipFile, suffix: str) -> list[str]:
     return sorted(names, key=part)
 
 
+def validate_identity(path: str, target: str, vehicles: list[str]) -> None:
+    """Every contributing row must identify this vehicle and no other destination."""
+    target = target.strip().upper()
+    if not target or any(c in "*?" for c in target):
+        raise ValueError("a complete destination VIN is required")
+    known = {vin.strip().upper() for vin in vehicles if vin} | {target}
+    with zipfile.ZipFile(path) as archive:
+        for dataset in ("driving_operation_di", "driving_power_energy_di", "driving_status_di"):
+            count = 0
+            last = None
+            for member in _members(archive, dataset):
+                with archive.open(member) as raw:
+                    reader = csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
+                    if not reader.fieldnames or reader.fieldnames.count("vin") != 1:
+                        raise ValueError(f"{dataset}: missing or ambiguous VIN column")
+                    for row in reader:
+                        pattern = (row.get("vin") or "").strip().upper()
+                        if pattern != last:
+                            visible = [(i, c) for i, c in enumerate(pattern) if c not in "*?"]
+                            matches = {v for v in known if len(v) == len(pattern) and
+                                       all(v[i] == c for i, c in visible)}
+                            if not visible or matches != {target}:
+                                raise ValueError(f"{dataset}: unverified vehicle on row {reader.line_num}")
+                            last = pattern
+                        count += 1
+            if not count:
+                raise ValueError(f"{dataset}: no vehicle-identified observations")
+
+
+def validate_destinations(conn: Any, paths: list[str], vin: str) -> None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT vin FROM cars WHERE vin IS NOT NULL")
+        vehicles = [row[0] for row in cur]
+    for path in paths:
+        validate_identity(path, vin, vehicles)
+
+
 def _stream(archive: zipfile.ZipFile, suffix: str, fields: dict[str, Any]) -> Iterator[tuple[int, dict]]:
     for name in _members(archive, suffix):
         with archive.open(name) as raw:

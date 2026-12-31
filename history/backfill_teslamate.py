@@ -40,7 +40,7 @@ from typing import Any
 
 import psycopg
 
-from export_parser import Charge, Drive, MergedExport, parse_files
+from export_parser import Charge, Drive, MergedExport, parse_files, validate_destinations
 
 _LOGGER = logging.getLogger("xpengmate.backfill")
 
@@ -836,14 +836,6 @@ class Backfill:
         return self.stats
 
 
-def load_uploaded(directory: str) -> MergedExport | None:
-    paths = sorted(Path(directory).glob("*.zip"))
-    if not paths:
-        return None
-    _LOGGER.info("parsing %d uploaded export(s) from %s", len(paths), directory)
-    return parse_files([str(path) for path in paths])
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("zips", nargs="*")
@@ -860,14 +852,16 @@ def main(argv: list[str] | None = None) -> int:
     if not args.database_url or not args.vin:
         print("XPENGMATE_DATABASE_URL and XPENG_VIN are required", file=sys.stderr)
         return 2
-    merged = parse_files(args.zips) if args.zips else load_uploaded(args.exports_dir)
     backfill = Backfill(
         args.database_url,
         args.vin,
         float(args.usable_kwh),
         geocode=not args.no_geocode,
     )
-    stats = backfill.run(merged)
+    paths = args.zips or [str(p) for p in sorted(Path(args.exports_dir).glob("*.zip"))]
+    if paths:
+        validate_destinations(backfill.conn, paths, args.vin)
+    stats = backfill.run(parse_files(paths) if paths else None)
     print(json.dumps(stats, indent=2, sort_keys=True))
     return 0
 
