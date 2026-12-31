@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from typing import Any
 
@@ -33,6 +34,34 @@ from .teslamate_mapping import normalise_charge_state
 _LOGGER = logging.getLogger(__name__)
 
 TOKEN_EXPIRES_IN_SECONDS = 3600
+
+
+def checked_fix(drive):
+    """Route evidence only: seconds from the fix, milliseconds from the transport.
+
+    Do not assign a cached earlier fix to a new measurement or a new trip.
+    Older providers without a source clock remain usable for non-location data.
+    """
+    lat,lon=drive.get("latitude"),drive.get("longitude")
+    fixed,transport=drive.get("gps_as_of"),drive.get("timestamp")
+    if (type(fixed) is not int or type(transport) is not int or fixed<=0
+            or fixed>transport//1000 or drive.get("gps_fix") is False
+            or any(type(x) not in (int,float) or not math.isfinite(x) for x in (lat,lon))
+            or not (-90<=lat<=90 and -180<=lon<=180)):
+        return None,None,None
+    return lat,lon,fixed
+
+
+def stream_without_location(value,columns):
+    if not {"est_lat", "est_lng"}.intersection(columns):
+        return value
+    parts=value.split(",")
+    if len(parts)!=len(columns)+1:
+        return None
+    for i,column in enumerate(columns,1):
+        if column in ("est_lat","est_lng"):
+            parts[i]=""
+    return ",".join(parts)
 
 
 class ProviderProxy:
@@ -393,12 +422,18 @@ class ProviderProxy:
                 value = await self._outside_temp.async_get()
             except Exception:  # noqa: BLE001
                 value = None
-        if value is None and b'"charge_state"' not in body and b'"car_version"' not in body:
+        if value is None and b'"charge_state"' not in body and b'"car_version"' not in body and b'"drive_state"' not in body:
             return body
         try:
             payload = json.loads(body)
             vehicle = payload["response"] if isinstance(payload.get("response"), dict) else payload
             changed = False
+            drive = vehicle.get("drive_state")
+            if isinstance(drive,dict):
+                lat,lon,fixed=checked_fix(drive)
+                drive.update(latitude=lat, longitude=lon, native_latitude=lat,
+                             native_longitude=lon, gps_as_of=fixed)
+                changed=True
             charge = vehicle.get("charge_state")
             if isinstance(charge, dict) and normalise_charge_state(charge):
                 changed = True
@@ -441,9 +476,10 @@ class ProviderProxy:
             async with self._session.ws_connect(
                 f"{ws_base}/streaming/", heartbeat=25
             ) as ws_upstream:
+                subscriptions = {}
                 tasks = [
-                    asyncio.create_task(self._pump_client(ws_client, ws_upstream)),
-                    asyncio.create_task(self._pump_upstream(ws_upstream, ws_client)),
+                    asyncio.create_task(self._pump_client(ws_client, ws_upstream, subscriptions)),
+                    asyncio.create_task(self._pump_upstream(ws_upstream, ws_client, subscriptions)),
                 ]
                 done, pending = await asyncio.wait(
                     tasks, return_when=asyncio.FIRST_COMPLETED
@@ -462,7 +498,7 @@ class ProviderProxy:
                 pass
         return ws_client
 
-    async def _pump_client(self, ws_client: Any, ws_upstream: Any) -> None:
+    async def _pump_client(self, ws_client: Any, ws_upstream: Any, subscriptions) -> None:
         async for message in ws_client:
             if message.type != aiohttp.WSMsgType.TEXT:
                 continue
@@ -481,16 +517,31 @@ class ProviderProxy:
                         }
                     )
                     continue
+                columns = payload.get("value")
+                if not isinstance(columns,str):
+                    continue
+                subscriptions[str(payload.get("tag"))]=columns.split(",")
                 payload["token"] = self._upstream_token
                 await ws_upstream.send_json(payload)
                 continue
             await ws_upstream.send_str(message.data)
 
-    async def _pump_upstream(self, ws_upstream: Any, ws_client: Any) -> None:
+    async def _pump_upstream(self, ws_upstream: Any, ws_client: Any, subscriptions) -> None:
         async for message in ws_upstream:
             if message.type == aiohttp.WSMsgType.TEXT:
                 self.frames += 1
-                await ws_client.send_str(message.data)
+                payload=json.loads(message.data)
+                if payload.get("msg_type")=="data:update":
+                    cols=subscriptions.get(str(payload.get("tag")))
+                    if cols is None or not isinstance(payload.get("value"),str):
+                        continue
+                    value=stream_without_location(payload["value"],cols)
+                    if value is None:
+                        continue
+                    payload["value"]=value
+                    await ws_client.send_json(payload)
+                else:
+                    await ws_client.send_str(message.data)
             elif message.type in (
                 aiohttp.WSMsgType.CLOSE,
                 aiohttp.WSMsgType.CLOSING,

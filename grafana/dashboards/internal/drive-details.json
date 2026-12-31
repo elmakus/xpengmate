@@ -628,7 +628,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT\n  $__time(date),\n  latitude,\n  longitude\nFROM positions\nWHERE \n  car_id = $car_id AND \n  $__timeFilter(date)\nORDER BY \n  date ASC",
+          "rawSql": "SELECT\n  $__time(fix_time),\n  latitude,\n  longitude\nFROM (SELECT *, COALESCE(gps_as_of,date) AS fix_time FROM positions WHERE latitude IS NOT NULL AND longitude IS NOT NULL) fixes\nWHERE \n  car_id = $car_id AND \n  $__timeFilter(fix_time)\nORDER BY \n  fix_time ASC",
           "refId": "A",
           "sql": {
             "columns": [
