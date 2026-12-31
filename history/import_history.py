@@ -32,6 +32,8 @@ from typing import Any, Iterable, Sequence
 
 import psycopg
 
+from location_evidence import session_positions
+
 import export_enrich
 from evconduit import Evconduit
 
@@ -388,7 +390,6 @@ class Store:
         position_times: list[tuple[dt.datetime, int]],
         skip: list[tuple],
     ) -> list[tuple[dict[str, Any], int]]:
-        times = [item[0] for item in position_times]
         inserted = 0
         created: list[tuple[dict[str, Any], int]] = []
         with self.conn.cursor() as cur:
@@ -400,7 +401,8 @@ class Store:
                 if _overlaps(start, end, skip):
                     continue
                 key = f"{self.vin}:{start.isoformat()}"
-                position_id = _nearest_position(times, position_times, start)
+                fixes = session_positions(self.conn,self.car_id,start,end)
+                position_id = fixes[0] if fixes else None
                 duration = as_int(session.get("duration_seconds"))
                 cur.execute(
                     """
@@ -690,29 +692,6 @@ def _containing_drive(
     if start <= when <= end:
         return drive_id
     return None
-
-
-def _nearest_position(
-    times: list[dt.datetime],
-    positions: list[tuple[dt.datetime, int]],
-    when: dt.datetime,
-    tolerance: dt.timedelta = dt.timedelta(hours=6),
-) -> int | None:
-    if not times:
-        return None
-    index = bisect.bisect_left(times, when)
-    candidates = []
-    if index < len(times):
-        candidates.append(positions[index])
-    if index > 0:
-        candidates.append(positions[index - 1])
-    best: tuple[dt.datetime, int] | None = None
-    for candidate in candidates:
-        if best is None or abs(candidate[0] - when) < abs(best[0] - when):
-            best = candidate
-    if best is None or abs(best[0] - when) > tolerance:
-        return None
-    return best[1]
 
 
 def derive_states(
