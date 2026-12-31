@@ -143,6 +143,24 @@ defmodule TeslaMate.LogChargingTest do
       assert charge.ideal_battery_range_km == Decimal.new("250.00")
     end
 
+    test "records energy without a standardized range" do
+      {:ok, session} =
+        Log.start_charging_process(car_fixture(), @valid_pos_attrs, lookup_address: false)
+
+      for {second, kwh} <- [{0, 0.0}, {60, 1.0}] do
+        assert {:ok, %Charge{ideal_battery_range_km: nil}} =
+                 Log.insert_charge(session, %{
+                   date: DateTime.add(~U[2026-01-01 10:00:00Z], second),
+                   charger_power: 10,
+                   charge_energy_added: kwh
+                 })
+      end
+
+      assert {:ok, closed} = Log.complete_charging_process(session)
+      assert Decimal.equal?(closed.charge_energy_added, 1)
+      assert is_nil(closed.end_ideal_range_km)
+    end
+
     test "does not invent a phase count when charger_phases is missing" do
       car = car_fixture()
 
@@ -166,8 +184,7 @@ defmodule TeslaMate.LogChargingTest do
                charger_phases: ["must be greater than 0"],
                charge_energy_added: ["can't be blank"],
                charger_power: ["can't be blank"],
-               date: ["can't be blank"],
-               ideal_battery_range_km: ["can't be blank"]
+               date: ["can't be blank"]
              }
     end
   end

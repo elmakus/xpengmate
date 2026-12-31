@@ -282,3 +282,15 @@ accepted once if it falls inside observed drive coverage. Unknown clock, a
 pre-drive/repeated fix, or the standard stream without a fix clock yields
 nonlocation measurements only. Native/HA frames without independently timed
 coordinates cannot establish a route. Legacy stored coordinates are not deleted.
+
+### XPENG range provenance
+
+The dashboard distance reported by XPENG is a remaining-distance estimate. The
+native provider and raw export pass it only to the estimated-range field. It
+is not a rated or ideal range measurement and is not a capacity, degradation,
+or efficiency observation. A rising estimate during a drive is legitimate.
+Session tables have no estimated-range endpoint columns: these stay in the
+source export, not in standardized-range columns. On older installations some
+standardized fields may already contain predictions; this change does not
+rewrite those records. Keep a verified database backup before migration; the
+down migration refuses to invent range values for new samples.
