@@ -18,6 +18,8 @@ Two sources, deliberately different in what they can reach:
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import zipfile
 import json
 import logging
 import os
@@ -29,6 +31,9 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+from export_inbox import (MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, NameConflict, batches,
+                          claim_batch, clean_stages, committed_files, mark_done, owned_files,
+                          publish, stage_batch, validate_zip)
 
 try:
     import aiohttp
@@ -49,6 +54,16 @@ DATABASE_URL = os.environ.get("XPENGMATE_DATABASE_URL", "")
 TOKEN = os.environ.get("XPENGMATE_HISTORY_TOKEN", "")
 
 _TRUE = {"1", "true", "yes", "on"}
+
+
+async def _finish_thread(callback, *args):
+    # Do not tear down staged file resources while a validator/publisher is still using them.
+    job = asyncio.create_task(asyncio.to_thread(callback,*args))
+    try:
+        return await asyncio.shield(job)
+    except asyncio.CancelledError:
+        await job
+        raise
 
 
 def _now() -> str:
@@ -205,6 +220,10 @@ class HistoryService:
 
     async def start(self) -> None:
         self._session = aiohttp.ClientSession()
+        root = Path(EXPORT_UPLOAD_DIR)
+        await asyncio.to_thread(clean_stages, root)
+        if self._config.get("vin") and batches(root):
+            self._schedule_exports()
 
     async def stop(self) -> None:
         if self._task is not None:
@@ -341,46 +360,78 @@ class HistoryService:
             return web.json_response(
                 {"error": "set the VIN in the history source first"}, status=409
             )
-        if self._export_task is not None and not self._export_task.done():
-            return web.json_response({"error": "an import is already running"}, status=409)
-        os.makedirs(EXPORT_UPLOAD_DIR, exist_ok=True)
-        saved: list[str] = []
+        root = Path(EXPORT_UPLOAD_DIR)
+        files, entries = [], []
+        total = 0
         try:
-            reader = await request.multipart()
-            while True:
-                part = await reader.next()
-                if part is None:
-                    break
-                if not part.filename:
-                    continue
-                filename = os.path.basename(part.filename)
-                if not filename.lower().endswith(".zip"):
-                    return web.json_response(
-                        {"error": f"{filename} is not a .zip export"}, status=400
-                    )
-                target = os.path.join(EXPORT_UPLOAD_DIR, filename)
-                size = 0
-                with open(target, "wb") as handle:
-                    while True:
-                        chunk = await part.read_chunk(1024 * 1024)
-                        if not chunk:
-                            break
-                        size += len(chunk)
-                        handle.write(chunk)
-                _LOGGER.info("stored export %s (%d bytes)", filename, size)
-                saved.append(target)
-        except Exception as exc:  # noqa: BLE001
-            _LOGGER.warning("export upload failed", exc_info=True)
-            return web.json_response({"error": str(exc)}, status=400)
-        if not saved:
-            return web.json_response({"error": "no files in the upload"}, status=400)
+            with stage_batch(root) as stage:
+                reader = await request.multipart()
+                while part := await reader.next():
+                    name = part.filename
+                    if not name:
+                        continue
+                    if (not name.lower().endswith(".zip") or len(name.encode()) > 250
+                            or "/" in name or chr(92) in name or "%" in name or name.startswith(".")
+                            or any(ord(c)<32 for c in name) or name in files or len(files)>=MAX_FILES):
+                        raise ValueError("invalid or duplicate ZIP filename or too many files")
+                    files.append(name)
+                    digest = hashlib.sha256()
+                    size = 0
+                    with (stage/name).open("xb") as handle:
+                        while chunk := await part.read_chunk(1024*1024):
+                            size += len(chunk)
+                            total += len(chunk)
+                            if size > MAX_FILE_BYTES or total > MAX_BATCH_BYTES:
+                                raise ValueError("ZIP upload exceeds the size limit")
+                            handle.write(chunk)
+                            digest.update(chunk)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    await _finish_thread(validate_zip,stage/name)
+                    entries.append({"name":name,"sha256":digest.hexdigest(),"size":size})
+                if not files:
+                    raise ValueError("no ZIP files")
+                await _finish_thread(self._validate_upload_vehicle, [stage/name for name in files])
+                batch = await _finish_thread(publish,root,stage,entries)
+        except psycopg.Error:
+            return web.json_response({"error":"could not verify destination vehicle"},status=503)
+        except NameConflict as exc:
+            return web.json_response({"error":str(exc)},status=409)
+        except (ValueError, OSError, EOFError, zipfile.BadZipFile, RuntimeError, AssertionError):
+            return web.json_response({"error":"invalid or incomplete ZIP batch"},status=400)
+        self._schedule_exports()
+        return web.json_response({"ok":True,"started":bool(batch),"files":files})
 
-        self._export_task = asyncio.create_task(self._run_export_import(saved))
-        return web.json_response(
-            {"ok": True, "started": True, "files": [os.path.basename(p) for p in saved]}
-        )
+    def _validate_upload_vehicle(self, paths):
+        from export_parser import validate_identity
+        vin = str(self._config["vin"])
+        known = [vin]
+        if DATABASE_URL:
+            with psycopg.connect(DATABASE_URL) as conn:
+                known += [r[0] for r in conn.execute("SELECT vin FROM cars WHERE vin IS NOT NULL")]
+        for path in paths:
+            validate_identity(str(path),vin,known)
 
-    async def _run_export_import(self, paths: list[str]) -> None:
+    def _schedule_exports(self):
+        if self._export_task is None or self._export_task.done():
+            self._export_task = asyncio.create_task(self._drain_exports())
+
+    async def _drain_exports(self):
+        attempted = set()
+        while True:
+            pending = [b for b in batches(Path(EXPORT_UPLOAD_DIR)) if b not in attempted]
+            if not pending:
+                break
+            for batch in pending:
+                attempted.add(batch)
+                with claim_batch(batch) as claimed:
+                    if not claimed:
+                        continue
+                    paths = [str(p) for p in owned_files(batch)]
+                    if not paths or await self._run_export_import(paths):
+                        mark_done(batch)
+
+    async def _run_export_import(self, paths: list[str]) -> bool:
         started = _now()
         write_json(EXPORT_LAST_RUN, {"started_at": started, "ok": None, "files": paths})
         environment = dict(os.environ)
@@ -434,6 +485,7 @@ class HistoryService:
             },
         )
         _LOGGER.info("export import finished ok=%s", ok)
+        return ok
 
     # -- the importer -----------------------------------------
 
@@ -480,27 +532,6 @@ class HistoryService:
                 _LOGGER.warning("temperature backfill failed with %s", code)
         except Exception as exc:  # noqa: BLE001
             log.write(f"temperature backfill failed to start: {exc}\n")
-
-    async def _run_export_import(
-        self, paths: list[str], environment: dict[str, str], log: Any
-    ) -> None:
-        log.write(f"=== export import: {len(paths)} pending zip(s) ===\n")
-        try:
-            process = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "export_import.py",
-                *paths,
-                cwd=os.path.dirname(os.path.abspath(__file__)),
-                env=environment,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-            )
-            code = await process.wait()
-            log.write(f"=== export import finished ({code}) ===\n")
-            if code != 0:
-                _LOGGER.warning("export import after sync failed with %s", code)
-        except Exception as exc:  # noqa: BLE001
-            log.write(f"export import failed to start: {exc}\n")
 
     async def _run_import(self) -> None:
         mode = self._config.get("mode") or "supabase"
@@ -554,7 +585,10 @@ class HistoryService:
                 # already covers the drives and charges.
                 pending = await asyncio.to_thread(self._pending_export_zips)
                 if pending:
-                    await self._run_export_import(pending, environment, log)
+                    if not await self._run_export_import(pending):
+                        raise ValueError("pending ZIP import did not complete")
+                self._schedule_exports()
+                await self._export_task
                 # Re-imported rows start without TeslaMate's derived columns
                 # (charger phases, rated ranges, clamps), so the sync is only
                 # complete once the backfill has run over the fresh data.

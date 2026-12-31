@@ -1,0 +1,114 @@
+"""Synthetic archive delivery and publication, never a vehicle endpoint."""
+import asyncio
+import io
+import tempfile
+import unittest
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from aiohttp import FormData, web
+from aiohttp.test_utils import TestClient, TestServer
+import server
+
+VIN = "SYNTH000000000001"
+
+def archive(suffix=""):
+    f=io.BytesIO()
+    with zipfile.ZipFile(f,"w") as z:
+        for cat in ("driving_operation_di","driving_status_di","driving_power_energy_di"):
+            z.writestr(zipfile.ZipInfo(cat+".csv"),"timer,vin,extra\n100,"+VIN+","+suffix+"\n")
+    return f.getvalue()
+
+class UploadTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        for name,value in (("EXPORT_UPLOAD_DIR",self.tmp.name),("DATABASE_URL","")):
+            p=patch.object(server,name,value);p.start();self.addCleanup(p.stop)
+        self.service=server.HistoryService()
+        self.service._config={"vin":VIN}
+        self.jobs=[]
+        self.runner=AsyncMock(side_effect=self.record)
+        self.service._run_export_import=self.runner
+        app=web.Application()
+        app.router.add_post("/",self.service.handle_export_upload)
+        self.client=TestClient(TestServer(app))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+
+    async def record(self,paths):
+        self.jobs.append(paths)
+        return True
+
+    async def send(self,items):
+        form=FormData()
+        for name,data in items:
+            form.add_field("file",data,filename=name,content_type="application/zip")
+        r=await self.client.post("/",data=form)
+        await r.read()
+        if self.service._export_task:
+            await self.service._export_task
+        return r.status
+
+    async def test_discard_entire_batch_if_last_file_invalid(self):
+        self.assertEqual(await self.send([("first.zip",archive()),("second.zip",b"incomplete")]),400)
+        self.assertEqual(list(server.committed_files(self.root)),[])
+        self.assertEqual(self.jobs,[])
+
+    async def test_alias_is_idempotent_and_collision_keeps_original_batch(self):
+        self.assertEqual(await self.send([("first.zip",archive())]),200)
+        paths=list(server.committed_files(self.root))
+        self.assertEqual(len(paths),1)
+        self.assertEqual(await self.send([("alias.zip",archive())]),200)
+        self.assertEqual(await self.send([("other.zip",archive("new")),("alias.zip",archive("wrong"))]),409)
+        self.assertEqual([p.read_bytes() for p in server.committed_files(self.root)],[paths[0].read_bytes()])
+        self.assertEqual(len(self.jobs),1)
+
+    async def test_duplicate_multipart_name_rejects_without_publishing(self):
+        self.assertEqual(await self.send([("first.zip",archive()),("first.zip",archive("other"))]),400)
+        self.assertEqual(list(server.committed_files(self.root)),[])
+        self.assertFalse(self.runner.await_count)
+
+    async def test_restart_after_rename_before_dispatch_recovers_batch_once(self):
+        with patch.object(self.service,"_schedule_exports"):
+            self.assertEqual(await self.send([("one.zip",archive())]),200)
+        self.assertEqual(self.jobs,[])
+        await self.service._drain_exports()
+        await self.service._drain_exports()
+        self.assertEqual(len(self.jobs),1)
+
+
+def _race(root, name, content, barrier, outcomes):
+    from export_inbox import NameConflict, publish, stage_batch
+    import hashlib
+    with stage_batch(root) as scratch:
+        (scratch/name).write_bytes(content)
+        barrier.wait(10)
+        try:
+            path=publish(root,scratch,[dict(name=name,sha256=hashlib.sha256(content).hexdigest(),size=len(content))])
+            outcomes.put("new" if path else "alias")
+        except NameConflict:
+            outcomes.put("conflict")
+
+
+class PublishProcessTests(unittest.TestCase):
+    def race(self,names,values):
+        import multiprocessing as mp
+        ctx=mp.get_context("spawn")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            barrier,queue=ctx.Barrier(2),ctx.Queue()
+            writers=[ctx.Process(target=_race,args=(root,n,v,barrier,queue)) for n,v in zip(names,values)]
+            for p in writers: p.start()
+            for p in writers: p.join(20);self.assertEqual(p.exitcode,0)
+            self.assertEqual(len(list(server.committed_files(root))),1)
+            return {queue.get(timeout=2),queue.get(timeout=2)}
+
+    def test_competing_identical_contents_claim_one_copy(self):
+        self.assertEqual(self.race(["a.zip","b.zip"],[b"one",b"one"]),{"new","alias"})
+
+    def test_collision_has_one_winner_and_cannot_replace_it(self):
+        self.assertEqual(self.race(["a.zip","a.zip"],[b"one",b"two"]),{"new","conflict"})

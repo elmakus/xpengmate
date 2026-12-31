@@ -147,8 +147,9 @@ def resolve_zip(path: str) -> str:
     if candidate.is_file():
         return str(candidate)
     if candidate.is_dir():
+        from export_inbox import committed_files
         zips = sorted(
-            candidate.glob("*.zip"), key=lambda item: item.stat().st_mtime, reverse=True
+            committed_files(candidate), key=lambda item: item.stat().st_mtime, reverse=True
         )
         if zips:
             return str(zips[0])

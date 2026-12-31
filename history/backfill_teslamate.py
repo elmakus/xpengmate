@@ -858,7 +858,8 @@ def main(argv: list[str] | None = None) -> int:
         float(args.usable_kwh),
         geocode=not args.no_geocode,
     )
-    paths = args.zips or [str(p) for p in sorted(Path(args.exports_dir).glob("*.zip"))]
+    from export_inbox import committed_files
+    paths = args.zips or [str(p) for p in committed_files(Path(args.exports_dir))]
     if paths:
         validate_destinations(backfill.conn, paths, args.vin)
     stats = backfill.run(parse_files(paths) if paths else None)
