@@ -322,8 +322,8 @@ class Importer:
                 (
                     dt.datetime.fromtimestamp(charge.start, dt.timezone.utc).replace(tzinfo=None),
                     dt.datetime.fromtimestamp(charge.end, dt.timezone.utc).replace(tzinfo=None),
-                    charge.energy_dc_kwh or None,
-                    charge.energy_input_kwh or None,
+                    charge.energy_dc_kwh,
+                    charge.energy_input_kwh,
                     charge.soc_start,
                     charge.soc_end,
                     round(charge.duration_seconds / 60),
@@ -355,6 +355,9 @@ class Importer:
         capacity panels stayed empty. The export only gives a 1 Hz aggregate, so
         one sample at the end of the session is enough to describe it.
         """
+        if charge.energy_dc_kwh is None or charge.range_end is None:
+            _LOGGER.info("Leaving summary without a sample: required pack energy or range unavailable")
+            return
         is_dc = charge.peak_power_kw >= 20.0
         cur.execute(
             """
@@ -368,12 +371,12 @@ class Importer:
                 dt.datetime.fromtimestamp(charge.end, dt.timezone.utc).replace(tzinfo=None),
                 charge.soc_end,
                 charge.soc_end,
-                round(charge.energy_dc_kwh or charge.energy_input_kwh, 2),
+                charge.energy_dc_kwh,
                 int(round(charge.mean_power_kw)),
                 None if is_dc else 1,
                 is_dc,
-                charge.range_end or 0,
-                charge.range_end or 0,
+                charge.range_end,
+                charge.range_end,
                 charge_id,
             ),
         )

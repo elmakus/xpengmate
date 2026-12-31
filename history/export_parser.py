@@ -254,8 +254,10 @@ class Charge:
     soc_end: int | None = None
     range_start: float | None = None
     range_end: float | None = None
-    energy_input_kwh: float = 0.0
-    energy_dc_kwh: float = 0.0
+    energy_input_kwh: float | None = None
+    energy_dc_kwh: float | None = None
+    input_seconds: float = 0.0
+    pack_seconds: float = 0.0
     peak_power_kw: float = 0.0
     power_sum: float = 0.0
     power_samples: int = 0
@@ -321,6 +323,9 @@ def parse_zip(zip_path: str) -> ExportData:
     charge: Charge | None = None
     charge_last_timer: int | None = None
     charge_last_soc: int | None = None
+    previous_input = previous_pack = None
+    previous_energy_timer = None
+    pending_pack = pending_seconds = 0.0
     charge_energy_input = 0.0
     charge_energy_dc = 0.0
 
@@ -434,21 +439,35 @@ def parse_zip(zip_path: str) -> ExportData:
             charge_last_soc = soc
             charge_energy_input = 0.0
             charge_energy_dc = 0.0
+            previous_input = previous_pack = previous_energy_timer = None
+            pending_pack = pending_seconds = 0.0
+        if charge is not None:
+            # Integrate the left observation only over a short, observed pair.
+            # A missing port value can coexist with a valid pack measurement;
+            # only retain intermediate pack data once charging is reconfirmed.
+            elapsed = timer - previous_energy_timer if previous_energy_timer is not None else 0
+            if 0 < elapsed <= MAX_STEP_SECONDS:
+                if previous_pack is not None and power_kw is not None:
+                    pending_pack -= previous_pack * elapsed / 3600
+                    pending_seconds += elapsed
+                if previous_input is not None and charge_power is not None:
+                    charge_energy_input += previous_input * elapsed / 3600
+                    charge.input_seconds += elapsed
+            if charging:
+                charge_energy_dc += pending_pack
+                charge.pack_seconds += pending_seconds
+                pending_pack = pending_seconds = 0.0
+            elif charge_power is not None:
+                pending_pack = pending_seconds = 0.0
+            previous_input = charge_power if charging else None
+            previous_pack = power_kw if charging or charge_power is None else None
+            previous_energy_timer = timer
         if charging and charge is not None:
-            dt_charge = 0.0
-            if charge_last_timer is not None:
-                delta = timer - charge_last_timer
-                if 0 < delta <= MAX_STEP_SECONDS:
-                    dt_charge = float(delta)
             charge.end = timer
             charge_last_timer = timer
-            charge.power_sum += charge_power or 0.0
+            charge.power_sum += charge_power
             charge.power_samples += 1
-            charge.peak_power_kw = max(charge.peak_power_kw, charge_power or 0.0)
-            if dt_charge:
-                charge_energy_input += (charge_power or 0.0) * dt_charge / 3600.0
-                if volt is not None and amp is not None:
-                    charge_energy_dc += max(0.0, volt * abs(amp)) * dt_charge / 3_600_000.0
+            charge.peak_power_kw = max(charge.peak_power_kw, charge_power)
             if charge.soc_start is None and soc is not None:
                 charge.soc_start = soc
             if charge.range_start is None and range_km is not None:
@@ -472,8 +491,8 @@ def parse_zip(zip_path: str) -> ExportData:
                 pass
             else:
                 charge.end = charge_last_timer or charge.end
-                charge.energy_input_kwh = round(charge_energy_input, 2)
-                charge.energy_dc_kwh = round(charge_energy_dc, 2)
+                charge.energy_input_kwh = round(charge_energy_input, 2) if charge.input_seconds else None
+                charge.energy_dc_kwh = round(charge_energy_dc, 2) if charge.pack_seconds else None
                 if charge.duration_seconds >= MIN_CHARGE_SECONDS:
                     data.charges.append(charge)
                 charge = None
@@ -508,8 +527,8 @@ def parse_zip(zip_path: str) -> ExportData:
             data.drives.append(drive)
     if charge is not None:
         charge.end = charge_last_timer or charge.end
-        charge.energy_input_kwh = round(charge_energy_input, 2)
-        charge.energy_dc_kwh = round(charge_energy_dc, 2)
+        charge.energy_input_kwh = round(charge_energy_input, 2) if charge.input_seconds else None
+        charge.energy_dc_kwh = round(charge_energy_dc, 2) if charge.pack_seconds else None
         if charge.duration_seconds >= MIN_CHARGE_SECONDS:
             data.charges.append(charge)
     if last_tyre_hour is not None:
@@ -605,10 +624,12 @@ def _merge_charges(charges: list[Charge]) -> list[Charge]:
             continue
         if charge.start - previous.end <= ADJACENT_SECONDS:
             previous.end = charge.end
-            previous.energy_input_kwh = round(
-                previous.energy_input_kwh + charge.energy_input_kwh, 2
-            )
-            previous.energy_dc_kwh = round(previous.energy_dc_kwh + charge.energy_dc_kwh, 2)
+            previous.input_seconds += charge.input_seconds
+            previous.pack_seconds += charge.pack_seconds
+            for name in ("energy_input_kwh", "energy_dc_kwh"):
+                present = [v for v in (getattr(previous, name), getattr(charge, name))
+                           if v is not None]
+                setattr(previous, name, round(sum(present), 2) if present else None)
             previous.peak_power_kw = max(previous.peak_power_kw, charge.peak_power_kw)
             previous.power_sum += charge.power_sum
             previous.power_samples += charge.power_samples
