@@ -239,8 +239,11 @@ def _stage(paths: list[str]):
             yield db
 
 
-def _ordered(db, source=None, report_conflict=None):
+def _ordered(db, source=None, report_conflict=None, *, bounds=None):
     where, params = ("", ()) if source is None else (" WHERE src=?", (source,))
+    if bounds is not None:
+        where += (" AND " if where else " WHERE ") + "t BETWEEN ? AND ?"
+        params += bounds
     sql = "SELECT t,dataset,src,part,line,payload FROM samples" + where + " ORDER BY t,dataset,src,part,line"
     previous, sample, conflicts = None, {}, set()
 
@@ -251,7 +254,7 @@ def _ordered(db, source=None, report_conflict=None):
                 # Reread provenance only for a contested instant, not every sample.
                 observations = [(ds, sr, pt, ln, obj[key]) for ds, sr, pt, ln, raw in db.execute(
                     "SELECT dataset,src,part,line,payload FROM samples WHERE t=?" +
-                    (" AND src=?" if source is not None else ""), (previous, *params))
+                    (" AND src=?" if source is not None else ""), ((previous, source) if source is not None else (previous,)))
                     if key in (obj := json.loads(raw))]
                 if report_conflict is not None:
                     report_conflict(dict(tick=previous, field=key, observations=observations))
