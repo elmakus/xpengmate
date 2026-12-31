@@ -212,8 +212,8 @@ class Backfill:
                         end_rated_range_km   = COALESCE(end_rated_range_km, %s),
                         start_battery_level  = COALESCE(start_battery_level, %s),
                         end_battery_level    = COALESCE(end_battery_level, %s),
-                        charge_energy_added  = COALESCE(charge_energy_added, NULLIF(%s, 0)),
-                        charge_energy_used   = COALESCE(charge_energy_used, NULLIF(%s, 0))
+                        charge_energy_added  = COALESCE(charge_energy_added, %s),
+                        charge_energy_used   = COALESCE(charge_energy_used, %s)
                     WHERE id = %s
                     """,
                     (
@@ -223,7 +223,7 @@ class Backfill:
                         charge.range_end,
                         charge.soc_start,
                         charge.soc_end,
-                        charge.energy_dc_kwh or charge.energy_input_kwh,
+                        charge.energy_dc_kwh,
                         charge.energy_input_kwh,
                         charge_id,
                     ),
@@ -551,9 +551,9 @@ class Backfill:
         peak: float,
     ) -> None:
         when = end_epoch or start_epoch
-        if when is None:
+        if when is None or energy is None or end_range is None:
             return
-        energy = float(energy or 0)
+        energy = float(energy)
         duration = float(duration or 0)
         power = peak or (energy * 60 / duration if duration else 0)
         is_dc = power >= DC_POWER_THRESHOLD_KW
@@ -574,8 +574,8 @@ class Backfill:
                     int(round(power)),
                     None if is_dc else 1,
                     is_dc,
-                    end_range or start_range or 0,
-                    end_range or start_range or 0,
+                    end_range,
+                    end_range,
                     charge_id,
                 ),
             )
