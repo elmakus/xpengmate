@@ -33,7 +33,7 @@ from typing import Any
 import psycopg
 
 import export_enrich
-from export_parser import Charge, ExportData, MergedExport, Drive, parse_files
+from export_parser import Charge, ExportData, MergedExport, Drive, parse_files, validate_destinations
 from import_history import Store, naive_utc
 
 _LOGGER = logging.getLogger("xpengmate.export_import")
@@ -488,6 +488,7 @@ class Importer:
 def import_exports(dsn: str, vin: str, usable_kwh: float, paths: list[str]) -> dict[str, Any]:
     importer = Importer(dsn, vin, usable_kwh)
     try:
+        validate_destinations(importer.conn, paths, vin)
         importer.prepare()
         fresh: list[str] = []
         for path in paths:
