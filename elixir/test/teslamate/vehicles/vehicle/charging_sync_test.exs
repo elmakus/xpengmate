@@ -10,7 +10,7 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingSyncTest do
             colors: [enabled: false]
 
   @tag :capture_log
-  test "handles invalid charge data", %{test: name} do
+  test "preserves charge measurements without a reported ideal range", %{test: name} do
     %{eid: eid} = car = car_fixture()
     now_ts = DateTime.utc_now() |> DateTime.to_unix(:millisecond)
 
@@ -25,7 +25,7 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingSyncTest do
       {:ok, charging_event(now_ts + 4, "Charging", 0.2, range: 10)}
     ]
 
-    assert capture_log(@log_opts, fn ->
+    warnings = capture_log(@log_opts, fn ->
              :ok = start_vehicle(name, events, car: car, log: false)
 
              true =
@@ -40,10 +40,10 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingSyncTest do
              assert_receive {:"$websockex_cast", :disconnect}
 
              refute_receive _
-           end) =~
-             """
-             [warning] Invalid charge data: %{ideal_battery_range_km: [\"can't be blank\"]}
-             """
+           end)
+    refute warnings =~ "Invalid charge data"
+    import Ecto.Query
+    assert TeslaMate.Repo.exists?(from c in Log.Charge, where: is_nil(c.ideal_battery_range_km) and not is_nil(c.charge_energy_added))
   end
 
   defp car_fixture(attrs \\ %{}) do
