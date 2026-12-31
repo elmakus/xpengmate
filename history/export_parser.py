@@ -450,7 +450,7 @@ def parse_zip(zip_path: str) -> ExportData:
                 if previous_pack is not None and power_kw is not None:
                     pending_pack -= previous_pack * elapsed / 3600
                     pending_seconds += elapsed
-                if previous_input is not None and charge_power is not None:
+                if previous_input is not None and charging and charge_power is not None:
                     charge_energy_input += previous_input * elapsed / 3600
                     charge.input_seconds += elapsed
             if charging:

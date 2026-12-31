@@ -39,3 +39,9 @@ class ExportNetEnergyTests(unittest.TestCase):
         c = self.charge([(0,10,400,-10),(60,10,400,-10)])
         self.assertIsNone(c.energy_dc_kwh)
         self.assertIsNone(c.energy_input_kwh)
+
+    def test_port_coverage_never_extends_past_last_confirmed_charging_instant(self):
+        c = self.charge([(t,12,400,-24) for t in range(61)] + [(61,0,400,0),(200,0,400,0)])
+        self.assertEqual(c.input_seconds, c.duration_seconds)
+        self.assertEqual(c.pack_seconds, c.duration_seconds)
+        self.assertEqual(c.energy_input_kwh, 0.20)
