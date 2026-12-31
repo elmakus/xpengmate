@@ -394,14 +394,14 @@ class TeslaMateProvider:
             car.seen_charge_session = True
             car.charge_start_soc = soc
             car.charge_start_range_miles = range_miles
-            car.energy_added_kwh = 0.0
+            car.energy_added_kwh = 0.0 if snapshot.usable_kwh is not None else None
             car.range_added_miles = 0.0
         if car.charge_start_soc is None and soc is not None:
             # The first frame of the session may predate the SOC reading.
             car.charge_start_soc = soc
         if car.charge_start_range_miles is None and range_miles is not None:
             car.charge_start_range_miles = range_miles
-        if soc is not None and car.charge_start_soc is not None:
+        if soc is not None and car.charge_start_soc is not None and snapshot.usable_kwh is not None:
             delta = (soc - car.charge_start_soc) / 100.0 * snapshot.usable_kwh
             car.energy_added_kwh = round(max(0.0, delta), 2)
         if range_miles is not None and car.charge_start_range_miles is not None:

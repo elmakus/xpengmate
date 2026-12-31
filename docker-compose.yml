@@ -65,7 +65,7 @@ services:
     restart: always
     environment:
       - XPENG_VIN=${XPENG_VIN:-}
-      - XPENG_USABLE_BATTERY_KWH=${XPENG_USABLE_BATTERY_KWH:-87.5}
+      - XPENG_USABLE_BATTERY_KWH=${XPENG_USABLE_BATTERY_KWH:-}
       - XPENG_CERT_DIR=/data/certs
       - XPENG_TENANT_FILE=/data/secrets/xpeng_tenant.json
       - XPENG_TOKEN_FILE=/data/secrets/xpeng_tokens.json
@@ -74,7 +74,7 @@ services:
       # Data source: "xpeng" authenticates to the car's cloud directly;
       # "ha" reads live telemetry from an XPENG Home Assistant integration
       # instead, for accounts whose one session is already in use there.
-      - XPENG_SOURCE=${XPENG_SOURCE:-xpeng}
+      - XPENG_SOURCE=${XPENG_SOURCE:-}
       - XPENG_PROVIDER_UPSTREAM_URL=${XPENG_PROVIDER_UPSTREAM_URL:-}
       - XPENG_PROVIDER_UPSTREAM_TOKEN=${XPENG_PROVIDER_UPSTREAM_TOKEN:-}
       - XPENG_ADMIN_PORT=8202
@@ -141,7 +141,7 @@ services:
       - XPENGMATE_DATABASE_URL=postgresql://xpengmate:${DATABASE_PASS:?set DATABASE_PASS in .env}@database:5432/xpengmate
       - XPENGMATE_HISTORY_TOKEN=${XPENG_PROVIDER_TOKEN:?set XPENG_PROVIDER_TOKEN in .env}
       - XPENG_VIN=${XPENG_VIN:-}
-      - XPENG_USABLE_BATTERY_KWH=${XPENG_USABLE_BATTERY_KWH:-87.5}
+      - XPENG_USABLE_BATTERY_KWH=${XPENG_USABLE_BATTERY_KWH:-}
       - XPENG_CAR_NAME=${XPENG_CAR_NAME:-XPeng}
       - XPENG_EXPORT_ZIP=${XPENG_EXPORT_ZIP:-/data/exports}
       - HISTORY_CONFIG=/data/config/history.json

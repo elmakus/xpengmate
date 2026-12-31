@@ -92,6 +92,11 @@ class Engine:
         )
         await self.admin.async_start()
 
+        if self.config.source == "setup" and not self.config.simulate:
+            self._last_error = "Select a vehicle data source in settings"
+            await self._wait_for_stop([])
+            return
+
         self.sleep_status = SleepStatus(
             self.config.sleep_status_url,
             self.config.sleep_status_token,

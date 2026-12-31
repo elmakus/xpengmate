@@ -25,6 +25,8 @@ It is idempotent: run it again after importing more zips.
 
 from __future__ import annotations
 
+from capacity import capacity
+
 import argparse
 import datetime as dt
 import json
@@ -62,9 +64,9 @@ def _epoch(value: dt.datetime | None) -> int | None:
 
 class Backfill:
     def __init__(self, dsn: str, vin: str, usable_kwh: float, *, geocode: bool = True) -> None:
+        self.usable_kwh = capacity(usable_kwh)
         self.conn = psycopg.connect(dsn, autocommit=False)
         self.vin = vin
-        self.usable_kwh = usable_kwh
         self.geocode = geocode
         with self.conn.cursor() as cur:
             cur.execute("SELECT id FROM cars WHERE vin = %s", (vin,))
@@ -348,6 +350,7 @@ class Backfill:
         panel only needs a plausible start/end rated radius, and a session that
         is otherwise invisible is worse than an estimated one.
         """
+        if self.usable_kwh is None: return
         with self.conn.cursor() as cur:
             cur.execute("SELECT efficiency FROM cars WHERE id = %s", (self.car_id,))
             row = cur.fetchone()
@@ -380,6 +383,7 @@ class Backfill:
         87.5 kWh pack). The bound only trims impossible values; degradation
         still shows because real ranges fall below it.
         """
+        if self.usable_kwh is None: return
         with self.conn.cursor() as cur:
             cur.execute("SELECT efficiency FROM cars WHERE id = %s", (self.car_id,))
             row = cur.fetchone()
@@ -584,6 +588,7 @@ class Backfill:
     # -- efficiency ------------------------------------------
 
     def derive_efficiency(self, merged: MergedExport | None) -> None:
+        if self.usable_kwh is None: return
         samples: list[float] = []
         if merged is not None:
             for charge in merged.charges:
@@ -849,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("zips", nargs="*")
     parser.add_argument("--database-url", default=os.environ.get("XPENGMATE_DATABASE_URL", ""))
     parser.add_argument("--vin", default=os.environ.get("XPENG_VIN", ""))
-    parser.add_argument("--usable-kwh", default=os.environ.get("XPENG_USABLE_BATTERY_KWH", "87.5"))
+    parser.add_argument("--usable-kwh", default=os.environ.get("XPENG_USABLE_BATTERY_KWH"))
     parser.add_argument("--exports-dir", default=os.environ.get("HISTORY_EXPORT_DIR", ""))
     parser.add_argument("--no-geocode", action="store_true")
     args = parser.parse_args(argv)
@@ -864,7 +869,7 @@ def main(argv: list[str] | None = None) -> int:
     backfill = Backfill(
         args.database_url,
         args.vin,
-        float(args.usable_kwh),
+        capacity(args.usable_kwh),
         geocode=not args.no_geocode,
     )
     stats = backfill.run(merged)

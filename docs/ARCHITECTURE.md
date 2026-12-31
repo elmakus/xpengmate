@@ -274,3 +274,11 @@ The importer stops at the earliest live-logged row (or at a configured cutoff) s
 the two writers never describe the same minute. Re-running it is idempotent: each
 imported object is recorded by its natural key in `xpengmate_import`, and the
 TeslaMate rows are re-created only when that key is new.
+
+On first run choose a data source. Until then only setup is started; no
+native vehicle connection is attempted. Existing installations should verify
+the selected source and their own usable (not gross) capacity. For separate
+engine/history containers set the same explicit `XPENG_USABLE_BATTERY_KWH` in
+their shared environment and make any saved overrides match it. No default
+pack is assumed: without an explicit value, capacity-based estimates remain
+unknown. A damaged engine settings file must be restored rather than ignored.

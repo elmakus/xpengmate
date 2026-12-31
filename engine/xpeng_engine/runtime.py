@@ -19,7 +19,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .config import Config, load_config
+from .config import Config, ConfigError, capacity, load_config
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,10 +45,24 @@ def read_runtime(path: str) -> dict[str, Any]:
             data = json.load(handle)
     except FileNotFoundError:
         return {}
-    except (ValueError, OSError):
-        _LOGGER.warning("runtime config %s is unreadable; ignoring it", path)
-        return {}
-    return data if isinstance(data, dict) else {}
+    except (ValueError, OSError) as exc:
+        raise ConfigError("stored engine settings unreadable; restore the file before restarting") from exc
+    if not isinstance(data,dict) or not data or set(data) - set(EDITABLE.values()):
+        raise ConfigError("invalid stored engine settings; restore or migrate before restarting")
+    _validate(data)
+    return data
+
+
+def _validate(values):
+    if "source" in values and values["source"] not in ("xpeng","provider","ha"):
+        raise ConfigError("unknown source in engine settings")
+    if "usable_battery_kwh" in values:
+        selected = capacity(values["usable_battery_kwh"])
+        common = capacity(os.getenv("XPENG_USABLE_BATTERY_KWH"))
+        if selected is not None and common is not None and selected != common:
+            raise ConfigError("saved capacity differs from shared XPENG_USABLE_BATTERY_KWH")
+
+
 
 
 def write_runtime(path: str, update: dict[str, Any]) -> dict[str, Any]:
@@ -61,6 +75,7 @@ def write_runtime(path: str, update: dict[str, Any]) -> dict[str, Any]:
         if value is None:
             continue
         current[key] = value
+    _validate(current)
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
     fd, temporary = _mkstemp(directory)
@@ -91,10 +106,7 @@ def load_runtime_config(path: str) -> Config:
             continue
         value = data[key]
         if field == "usable_battery_kwh":
-            try:
-                value = float(value)
-            except (TypeError, ValueError):
-                continue
+            value = capacity(value)
         if isinstance(value, str):
             value = value.strip()
         overrides[field] = value

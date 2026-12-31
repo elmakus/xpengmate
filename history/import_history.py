@@ -21,6 +21,8 @@ that table.
 
 from __future__ import annotations
 
+from capacity import capacity
+
 import argparse
 import bisect
 import datetime as dt
@@ -119,9 +121,9 @@ CREATE TABLE IF NOT EXISTS xpengmate_import (
 
 class Store:
     def __init__(self, dsn: str, vin: str, usable_kwh: float) -> None:
+        self.usable_kwh = capacity(usable_kwh)
         self.conn = psycopg.connect(dsn, autocommit=False)
         self.vin = vin
-        self.usable_kwh = usable_kwh
         self.car_id: int | None = None
 
     def close(self) -> None:
@@ -779,7 +781,7 @@ def run(args: argparse.Namespace) -> int:
         return 2
 
     api = Evconduit(supabase_url, service_key)
-    store = Store(dsn, vin, float(args.usable_kwh))
+    store = Store(dsn, vin, capacity(args.usable_kwh))
     try:
         store.prepare()
         if args.enrich_only:
@@ -837,7 +839,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--supabase-url", default="")
     parser.add_argument("--service-key", default="")
     parser.add_argument("--vin", default="")
-    parser.add_argument("--usable-kwh", default="87.5")
+    parser.add_argument("--usable-kwh", default=os.environ.get("XPENG_USABLE_BATTERY_KWH"))
     parser.add_argument(
         "--export-zip",
         default="",
