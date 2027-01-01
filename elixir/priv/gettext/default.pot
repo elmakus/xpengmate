@@ -1057,7 +1057,7 @@ msgstr ""
 msgid "Charging sessions"
 msgstr ""
 
-#: lib/teslamate_web/controllers/xpeng_mate_controller.ex:33
+#: lib/teslamate_web/controllers/xpeng_mate_controller.ex:29
 #, elixir-autogen, elixir-format
 msgid "Choose at least one export zip first."
 msgstr ""
@@ -1579,7 +1579,7 @@ msgstr ""
 msgid "To ensure that your <strong>Tesla API tokens are stored securely</strong>, an encryption key must be provided to XpengMate via the <code>ENCRYPTION_KEY</code> environment variable. Otherwise, a <strong>login will be required after every restart</strong>."
 msgstr ""
 
-#: lib/teslamate_web/controllers/xpeng_mate_controller.ex:39
+#: lib/teslamate_web/controllers/xpeng_mate_controller.ex:35
 #, elixir-autogen, elixir-format
 msgid "Too many files: upload at most %{max} at a time."
 msgstr ""
@@ -1627,7 +1627,7 @@ msgstr ""
 msgid "Upload the GDPR export zips XPENG sends you (Data → Export). They are rolling 30-day windows, so uploading several is expected: the importer merges the windows and skips anything already in the database, then fills battery, odometer and range into existing GPS positions."
 msgstr ""
 
-#: lib/teslamate_web/controllers/xpeng_mate_controller.ex:48
+#: lib/teslamate_web/controllers/xpeng_mate_controller.ex:50
 #, elixir-autogen, elixir-format
 msgid "Uploaded %{count} file(s). The import is running in the background; this page refreshes itself."
 msgstr ""
@@ -2110,4 +2110,14 @@ msgstr ""
 #: lib/teslamate_web/components/pengu.ex:206
 #, elixir-autogen, elixir-format
 msgid "Here's what I found."
+msgstr ""
+
+#: lib/teslamate_web/controllers/xpeng_mate_controller.ex:39
+#, elixir-autogen, elixir-format
+msgid "Invalid export file."
+msgstr ""
+
+#: lib/teslamate_web/controllers/xpeng_mate_controller.ex:44
+#, elixir-autogen, elixir-format
+msgid "The files are already present; no new import was started."
 msgstr ""
