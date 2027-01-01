@@ -168,6 +168,6 @@ def enrich(store: Any, zip_path: str) -> int:
             (store.car_id, store.car_id, store.car_id),
         )
         drives = cur.rowcount
-    store.conn.commit()
+    store.checkpoint()
     _LOGGER.info("enriched drives: %d", drives)
     return matched

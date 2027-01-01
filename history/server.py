@@ -23,7 +23,6 @@ import zipfile
 import json
 import logging
 import os
-import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -206,7 +205,6 @@ def _lag_days(newest: str | None) -> float | None:
 
 class HistoryService:
     def __init__(self) -> None:
-        self._process: asyncio.subprocess.Process | None = None
         self._task: asyncio.Task[Any] | None = None
         self._export_task: asyncio.Task[Any] | None = None
         self._config = read_json(CONFIG_PATH)
@@ -313,7 +311,7 @@ class HistoryService:
         error = None
         if DATABASE_URL:
             try:
-                imports = await asyncio.to_thread(self._list_imports)
+                imports = await asyncio.to_thread(self._list_imports, request.query.get("sha256"))
             except Exception as exc:  # noqa: BLE001
                 error = str(exc)
         payload: dict[str, Any] = {
@@ -321,39 +319,25 @@ class HistoryService:
             "running": self._export_task is not None and not self._export_task.done(),
             "last_run": read_json(EXPORT_LAST_RUN),
             "imports": imports,
-            "upload_dir": EXPORT_UPLOAD_DIR,
         }
         if error:
-            payload["error"] = error
+            payload.update(ok=False,error="receipt lookup unavailable")
         return web.json_response(payload)
 
-    def _list_imports(self) -> list[dict[str, Any]]:
-        with psycopg.connect(DATABASE_URL, autocommit=True) as connection:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT filename, vin, timer_start, timer_end, samples, drives,
-                           charges, tyre_hours, imported_at
-                    FROM xpengmate_export_imports
-                    ORDER BY imported_at DESC
-                    LIMIT 100
-                    """
-                )
-                rows = cursor.fetchall()
-        return [
-            {
-                "filename": row[0],
-                "vin": row[1],
-                "timer_start": row[2],
-                "timer_end": row[3],
-                "samples": row[4],
-                "drives": row[5],
-                "charges": row[6],
-                "tyre_hours": row[7],
-                "imported_at": row[8].isoformat() if row[8] else None,
-            }
-            for row in rows
-        ]
+    def _list_imports(self, sha=None) -> list[dict[str, Any]]:
+        from export_receipts import lookup_receipt
+        vin=str(self._config.get("vin") or "").strip().upper()
+        with psycopg.connect(DATABASE_URL,autocommit=True) as conn:
+            if sha is not None:
+                return [dict(sha256=sha,**lookup_receipt(conn,vin,sha))]
+            if not conn.execute("SELECT to_regclass('xpengmate_export_imports')").fetchone()[0]:
+                return []
+            rows=conn.execute("""SELECT filename,sha256,timer_start,timer_end,samples,drives,charges,
+                                  tyre_hours,imported_at FROM xpengmate_export_imports WHERE upper(vin)=%s
+                                  ORDER BY imported_at DESC LIMIT 100""",(vin,)).fetchall()
+            return [dict(filename=name,sha256=digest,timer_start=lo,timer_end=hi,samples=n,
+                         drives=d,charges=c,tyre_hours=t,imported_at=when.isoformat(),
+                         **lookup_receipt(conn,vin,digest)) for name,digest,lo,hi,n,d,c,t,when in rows]
 
     async def handle_export_upload(self, request: "web.Request") -> "web.Response":
         if not self._config.get("vin"):
@@ -432,199 +416,29 @@ class HistoryService:
                         mark_done(batch)
 
     async def _run_export_import(self, paths: list[str]) -> bool:
-        started = _now()
-        write_json(EXPORT_LAST_RUN, {"started_at": started, "ok": None, "files": paths})
-        environment = dict(os.environ)
-        environment.update(
-            {
-                "XPENGMATE_DATABASE_URL": DATABASE_URL,
-                "XPENG_VIN": str(self._config.get("vin") or ""),
-                "XPENG_USABLE_BATTERY_KWH": str(
-                    self._config.get("usable_battery_kwh") or "87.5"
-                ),
-                "PYTHONUNBUFFERED": "1",
-            }
-        )
-        log = open(EXPORT_LOG, "a", encoding="utf-8", buffering=1)
-        log.write(f"\n=== export import started {started} ===\n")
-        summary: dict[str, Any] = {}
-        ok = False
+        from export_import import import_exports
+        started=_now()
+        write_json(EXPORT_LAST_RUN,{"started_at":started,"ok":None})
+        root=Path(EXPORT_UPLOAD_DIR)
+        cfg=dict(self._config)
+        def run():
+            return import_exports(DATABASE_URL,str(cfg.get("vin") or ""),float(cfg.get("usable_battery_kwh") or 87.5),
+                                  paths,retained=list(committed_files(root)))
         try:
-            process = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "export_import.py",
-                *paths,
-                cwd=os.path.dirname(os.path.abspath(__file__)),
-                env=environment,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-            )
-            stdout, _ = await process.communicate()
-            text = stdout.decode("utf-8", errors="replace")
-            log.write(text)
-            ok = process.returncode == 0
-            for line in text.splitlines():
-                if line.startswith("EXPORT_IMPORT_SUMMARY "):
-                    try:
-                        summary = json.loads(line[len("EXPORT_IMPORT_SUMMARY "):])
-                    except ValueError:
-                        summary = {}
-        except Exception as exc:  # noqa: BLE001
-            log.write(f"export import failed to start: {exc}\n")
-        finally:
-            log.close()
-        write_json(
-            EXPORT_LAST_RUN,
-            {
-                "started_at": started,
-                "finished_at": _now(),
-                "ok": ok,
-                "files": [os.path.basename(p) for p in paths],
-                "summary": summary,
-                "log_tail": _tail(EXPORT_LOG, 6000),
-            },
-        )
-        _LOGGER.info("export import finished ok=%s", ok)
-        return ok
+            summary=await _finish_thread(run)
+        except Exception:
+            summary={"ok":False,"state":"failed","retry":True}
+        write_json(EXPORT_LAST_RUN,{"started_at":started,"finished_at":_now(),"ok":summary["ok"],"summary":summary})
+        return summary["ok"]
 
-    # -- the importer -----------------------------------------
-
-    def _pending_export_zips(self) -> list[str]:
-        """Export zips in the upload directory that were never imported."""
-        if not DATABASE_URL or not os.path.isdir(EXPORT_UPLOAD_DIR):
-            return []
-        try:
-            with psycopg.connect(DATABASE_URL, autocommit=True) as connection:
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT filename FROM xpengmate_export_imports")
-                    known = {row[0] for row in cursor.fetchall()}
-        except Exception:  # noqa: BLE001 - missing table means nothing imported yet
-            known = set()
-        pending = []
-        for name in sorted(os.listdir(EXPORT_UPLOAD_DIR)):
-            if not name.lower().endswith(".zip") or name in known:
-                continue
-            pending.append(os.path.join(EXPORT_UPLOAD_DIR, name))
-        return pending
-
-    async def _run_temperature_backfill(
-        self, environment: dict[str, str], log: Any
-    ) -> None:
-        """Give historical positions/averages the outside temperature.
-
-        Only possible when a Home Assistant URL/token is configured: the values
-        come from HA's long-term statistics for the outside-temperature sensor.
-        """
-        if not environment.get("XPENG_HA_URL") or not environment.get("XPENG_HA_TOKEN"):
-            return
-        try:
-            process = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "backfill_temperatures.py",
-                cwd=os.path.dirname(os.path.abspath(__file__)),
-                env=environment,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-            )
-            code = await process.wait()
-            log.write(f"=== temperature backfill finished ({code}) ===\n")
-            if code != 0:
-                _LOGGER.warning("temperature backfill failed with %s", code)
-        except Exception as exc:  # noqa: BLE001
-            log.write(f"temperature backfill failed to start: {exc}\n")
-
-    async def _run_import(self) -> None:
-        mode = self._config.get("mode") or "supabase"
-        environment = dict(os.environ)
-        environment.update(
-            {
-                "XPENGMATE_DATABASE_URL": DATABASE_URL,
-                "XPENG_VIN": str(self._config.get("vin") or ""),
-                "XPENG_USABLE_BATTERY_KWH": str(
-                    self._config.get("usable_battery_kwh") or "87.5"
-                ),
-                "XPENG_CAR_NAME": str(self._config.get("car_name") or "XPeng"),
-                "XPENG_EXPORT_ZIP": str(self._config.get("export_zip") or ""),
-                "PYTHONUNBUFFERED": "1",
-            }
-        )
-        if mode == "supabase":
-            environment.update(
-                {
-                    "SUPABASE_URL": str(self._config.get("supabase_url") or ""),
-                    "SUPABASE_SERVICE_ROLE_KEY": str(self._config.get("service_key") or ""),
-                }
-            )
-            command = [sys.executable, "import_history.py"]
-        else:
-            environment.update(
-                {
-                    "EVCONDUIT_API_URL": str(self._config.get("api_url") or ""),
-                    "EVCONDUIT_API_KEY": str(self._config.get("api_key") or ""),
-                }
-            )
-            command = [sys.executable, "api_import.py"]
-        started = _now()
-        write_json(LAST_RUN_PATH, {"started_at": started, "ok": None, "mode": mode})
-        log = open(LOG_PATH, "a", encoding="utf-8", buffering=1)
-        log.write(f"\n=== sync started {started} ({mode}) ===\n")
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *command,
-                cwd=os.path.dirname(os.path.abspath(__file__)),
-                env=environment,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-            )
-            code = await process.wait()
-            ok = code == 0
-            if ok:
-                # Any export zip dropped in the upload directory (including a
-                # manual download) is imported here, so its state spans, tyres
-                # and SoC/range enrichment are applied even when EVConduit
-                # already covers the drives and charges.
-                pending = await asyncio.to_thread(self._pending_export_zips)
-                if pending:
-                    if not await self._run_export_import(pending):
-                        raise ValueError("pending ZIP import did not complete")
-                self._schedule_exports()
-                await self._export_task
-                # Re-imported rows start without TeslaMate's derived columns
-                # (charger phases, rated ranges, clamps), so the sync is only
-                # complete once the backfill has run over the fresh data.
-                log.write("=== backfill after sync ===\n")
-                backfill = await asyncio.create_subprocess_exec(
-                    sys.executable,
-                    "backfill_teslamate.py",
-                    "--no-geocode",
-                    cwd=os.path.dirname(os.path.abspath(__file__)),
-                    env=environment,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                )
-                backfill_code = await backfill.wait()
-                log.write(f"=== backfill finished ({backfill_code}) ===\n")
-                if backfill_code != 0:
-                    _LOGGER.warning("backfill after sync failed with %s", backfill_code)
-                await self._run_temperature_backfill(environment, log)
-        except Exception as exc:  # noqa: BLE001
-            log.write(f"sync failed to start: {exc}\n")
-            ok = False
-        finally:
-            log.close()
-        finished = _now()
-        write_json(
-            LAST_RUN_PATH,
-            {
-                "started_at": started,
-                "finished_at": finished,
-                "ok": ok,
-                "mode": mode,
-                "log_tail": _tail(LOG_PATH, 4000),
-            },
-        )
-        _LOGGER.info("history sync finished ok=%s", ok)
-
+    async def _run_import(self):
+        from history_sync import sync
+        started=_now()
+        write_json(LAST_RUN_PATH,{"started_at":started,"ok":None})
+        outcome=await _finish_thread(sync,DATABASE_URL,dict(self._config),EXPORT_UPLOAD_DIR)
+        write_json(LAST_RUN_PATH,{"started_at":started,"finished_at":_now(),**outcome})
+        if outcome["ok"]:
+            self._schedule_exports()  # release file claims only after checking committed receipt(s)
 
 def _tail(path: str, limit: int) -> str:
     try:

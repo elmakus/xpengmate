@@ -34,6 +34,7 @@ import hashlib
 import json
 
 import psycopg
+from history_writer import writer
 
 from export_parser import validate_destinations
 import export_enrich
@@ -154,19 +155,21 @@ CREATE TABLE IF NOT EXISTS xpengmate_import (
 
 
 class Store:
-    def __init__(self, dsn: str, vin: str, usable_kwh: float) -> None:
-        self.conn = psycopg.connect(dsn, autocommit=False)
+    def __init__(self, dsn: str, vin: str, usable_kwh: float, *, conn=None) -> None:
+        self._own_connection = conn is None
+        self.conn = conn if conn is not None else psycopg.connect(dsn, autocommit=False)
         self.vin = vin.strip().upper()
         self.usable_kwh = usable_kwh
         self.car_id: int | None = None
         self.scope = ""
 
     def checkpoint(self) -> None:
-        if not self.scope:
+        if self._own_connection and not self.scope:
             self.conn.commit()
 
     def close(self) -> None:
-        self.conn.close()
+        if self._own_connection:
+            self.conn.close()
 
     # -- schema / identity -----------------------------------
 
@@ -886,7 +889,16 @@ def apply_snapshot(store, source, trips, sessions, positions, tyres, intervals):
         store.scope = ""
 
 
-def run(args: argparse.Namespace) -> int:
+def run(args: argparse.Namespace, *, conn=None) -> int:
+    dsn = args.database_url or os.environ.get("XPENGMATE_DATABASE_URL", "")
+    if not dsn:
+        return 2
+    with writer(dsn,conn) as locked:
+        with locked.transaction():
+            return _run(args,locked)
+
+
+def _run(args, locked) -> int:
     dsn = args.database_url or os.environ.get("XPENGMATE_DATABASE_URL", "")
     supabase_url = args.supabase_url or os.environ.get("SUPABASE_URL", "")
     service_key = args.service_key or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
@@ -900,7 +912,7 @@ def run(args: argparse.Namespace) -> int:
         return 2
 
     api = Evconduit(supabase_url, service_key)
-    store = Store(dsn, vin, float(args.usable_kwh))
+    store = Store(dsn, vin, float(args.usable_kwh),conn=locked)
     try:
         if export_zip:
             export_zip = export_enrich.resolve_zip(export_zip)

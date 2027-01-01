@@ -21,6 +21,7 @@ import sys
 from typing import Any
 
 import aiohttp
+from history_writer import writer
 import psycopg
 
 _LOGGER = logging.getLogger("xpengmate.backfill.temperatures")
@@ -106,7 +107,6 @@ def fill_positions(conn: psycopg.Connection, car_id: int, buckets: dict[int, flo
             (MATCH_SECONDS, car_id, MATCH_SECONDS),
         )
         filled = cur.rowcount
-    conn.commit()
     return filled
 
 
@@ -188,16 +188,16 @@ def update_averages(conn: psycopg.Connection, car_id: int) -> tuple[int, int]:
             (car_id,),
         )
         charges += cur.rowcount
-    conn.commit()
     return drives, charges
 
 
-def run() -> int:
-    dsn = os.environ.get("XPENGMATE_DATABASE_URL", "")
-    vin = os.environ.get("XPENG_VIN", "")
-    ha_url = os.environ.get("XPENG_HA_URL", "")
-    ha_token = os.environ.get("XPENG_HA_TOKEN", "")
-    entity = os.environ.get("XPENG_OUTSIDE_TEMP_ENTITY", DEFAULT_ENTITY)
+def run(*, conn=None, env=None) -> int:
+    env = os.environ if env is None else env
+    dsn = env.get("XPENGMATE_DATABASE_URL", "")
+    vin = env.get("XPENG_VIN", "")
+    ha_url = env.get("XPENG_HA_URL", "")
+    ha_token = env.get("XPENG_HA_TOKEN", "")
+    entity = env.get("XPENG_OUTSIDE_TEMP_ENTITY", DEFAULT_ENTITY)
     if not dsn or not vin:
         print("XPENGMATE_DATABASE_URL and XPENG_VIN are required", file=sys.stderr)
         return 2
@@ -205,7 +205,7 @@ def run() -> int:
         print("XPENG_HA_URL and XPENG_HA_TOKEN are required", file=sys.stderr)
         return 2
 
-    with psycopg.connect(dsn) as conn:
+    with writer(dsn,conn) as conn, conn.transaction():
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM cars WHERE vin = %s", (vin,))
             row = cur.fetchone()

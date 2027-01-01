@@ -18,6 +18,7 @@ import sys
 from datetime import datetime, timezone
 from typing import Any
 
+from history_writer import writer
 from import_history import Store, apply_snapshot, naive_utc, validated_rows
 from xpeng_api import ApiError, XpengDataApi, build_curve
 
@@ -38,11 +39,20 @@ def state_intervals(spans: list[dict[str, Any]]) -> list[tuple[datetime, datetim
     return intervals
 
 
-def run() -> int:
-    dsn = os.environ.get("XPENGMATE_DATABASE_URL", "")
-    vin = os.environ.get("XPENG_VIN", "")
-    base_url = os.environ.get("EVCONDUIT_API_URL", "")
-    api_key = os.environ.get("EVCONDUIT_API_KEY", "")
+def run(*, conn=None, env=None) -> int:
+    env = os.environ if env is None else env
+    dsn = env.get("XPENGMATE_DATABASE_URL", "")
+    if not dsn:
+        return 2
+    with writer(dsn,conn) as locked:
+        return _run(locked,env)
+
+
+def _run(locked, env) -> int:
+    dsn = env.get("XPENGMATE_DATABASE_URL", "")
+    vin = env.get("XPENG_VIN", "")
+    base_url = env.get("EVCONDUIT_API_URL", "")
+    api_key = env.get("EVCONDUIT_API_KEY", "")
     if not dsn or not vin or not base_url or not api_key:
         print(
             "XPENGMATE_DATABASE_URL, XPENG_VIN, EVCONDUIT_API_URL and "
@@ -87,7 +97,7 @@ def run() -> int:
                 if curve.get("is_dc_fast") is not None:
                     session["is_dc_fast"] = curve.get("is_dc_fast")
 
-    store = Store(dsn, vin, float(os.environ.get("XPENG_USABLE_BATTERY_KWH", "87.5")))
+    store = Store(dsn, vin, float(env.get("XPENG_USABLE_BATTERY_KWH", "87.5")),conn=locked)
     try:
         apply_snapshot(store, "api", trips, sessions, positions, tyres, state_intervals(spans))
     finally:
