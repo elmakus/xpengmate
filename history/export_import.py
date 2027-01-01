@@ -347,18 +347,10 @@ class Importer:
         self.added_charges += 1
 
     def _insert_charge_sample(self, cur, charge_id: int, charge: Charge) -> None:
-        """One synthetic charge sample.
-
-        TeslaMate classifies AC/DC from the (mode of) ``charger_phases`` in the
-        charge samples and derives battery capacity from the last sample of a
-        session. Without any samples every imported session read as DC and the
-        capacity panels stayed empty. The export only gives a 1 Hz aggregate, so
-        one sample at the end of the session is enough to describe it.
-        """
+        """Record only quantities established by the export; port power is not a connector type."""
         if charge.energy_dc_kwh is None or charge.range_end is None:
             _LOGGER.info("Leaving summary without a sample: required pack energy or range unavailable")
             return
-        is_dc = charge.peak_power_kw >= 20.0
         cur.execute(
             """
             INSERT INTO charges
@@ -373,8 +365,8 @@ class Importer:
                 charge.soc_end,
                 charge.energy_dc_kwh,
                 int(round(charge.mean_power_kw)),
-                None if is_dc else 1,
-                is_dc,
+                None,
+                None,
                 charge.range_end,
                 charge.range_end,
                 charge_id,
