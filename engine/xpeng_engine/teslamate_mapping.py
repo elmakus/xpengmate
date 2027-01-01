@@ -311,10 +311,10 @@ def charge_power_kw(raw: Any) -> float | None:
 
 
 def is_charging(raw: Any) -> bool:
-    """The same rule as ``binary_sensor.charging``: state code 2, or power > 0."""
-    charge = charge_section(raw)
-    if as_int(charge.get("charging_state")) == CHARGING_STATE_CHARGING:
-        return True
+    """Port power is fallback evidence only when no source state was reported."""
+    code = as_int(charge_section(raw).get("charging_state"))
+    if code is not None:
+        return code == CHARGING_STATE_CHARGING
     power = charge_power_kw(raw)
     return power is not None and power > CHARGING_POWER_FLOOR_KW
 
