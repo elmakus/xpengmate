@@ -50,7 +50,10 @@ defmodule TeslaMate.CharacterizationTest do
     data = pair.golden_path |> File.read!() |> Jason.decode!()
     [session] = data["database"]["charging_processes"]
     assert session["geofence_id"] == "geofence_1"
-    assert session["cost"] == "0.95"
+    assert session["charge_energy_added"] == "0.30"
+    assert session["charge_energy_used"] == "0.06"
+    # Bill measured charger input only: 0.87 + 0.2731 * 0.06 = 0.886386.
+    assert session["cost"] == "0.89"
     assert session["address_id"] == "address_1"
     pos = Enum.find(data["database"]["positions"], &(&1["id"] == session["position_id"]))
     assert pos["gps_as_of"] == "2024-01-01T00:00:10.000000"

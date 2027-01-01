@@ -108,7 +108,8 @@ defmodule TeslaMateWeb.ImportLiveTest do
       fn ->
         html = render(view)
 
-        assert html =~ "Skipped 1 malformed row. Valid rows continued."
+        assert html =~ "Skipped 1 row. Valid rows continued."
+        assert html =~ "invalid values for drive_state.latitude, drive_state.longitude"
         assert html =~ "stored without source values"
         assert html =~ "survives an interrupted import"
         assert html =~ "TeslaFi12018.csv, row 3"

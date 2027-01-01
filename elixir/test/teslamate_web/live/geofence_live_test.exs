@@ -748,20 +748,20 @@ defmodule TeslaMateWeb.GeoFenceLiveTest do
                %ChargingProcess{
                  geofence_id: id,
                  charge_energy_added: decimal(4.57),
-                 charge_energy_used: nil,
-                 cost: decimal(6.51)
+                 charge_energy_used: decimal("6.00"),
+                 cost: decimal("6.98")
                },
                %ChargingProcess{
                  geofence_id: id,
                  charge_energy_added: decimal(11.82),
-                 charge_energy_used: nil,
-                 cost: decimal("8.90")
+                 charge_energy_used: decimal("0.00"),
+                 cost: decimal("5.00")
                },
                %ChargingProcess{
                  geofence_id: id,
                  charge_energy_added: decimal("52.10"),
                  charge_energy_used: nil,
-                 cost: decimal(22.19)
+                 cost: nil
                },
                %ChargingProcess{geofence_id: nil, cost: decimal("99.00")},
                %ChargingProcess{geofence_id: nil, cost: nil},
@@ -839,11 +839,11 @@ defmodule TeslaMateWeb.GeoFenceLiveTest do
         Log.insert_position(car, %{date: DateTime.utc_now(), latitude: lat, longitude: lng})
 
       data =
-        for {sir, eir, srr, err, ca, sl, el, d, c} <- [
-              {80.5, 412.4, nil, nil, 50.63, 16, 83, 70, 99.0},
-              {109.7, 139.7, 108.7, 139.7, 4.57, 22, 28, 26, nil},
-              {63.9, 142.3, 64.9, 142.3, 11.82, 13, 29, 221, nil},
-              {107.9, 450.1, 108.9, 450.1, 52.1, 22, 90, 40, nil}
+        for {sir, eir, srr, err, ca, input, sl, el, d, c} <- [
+              {80.5, 412.4, nil, nil, 50.63, nil, 16, 83, 70, 99.0},
+              {109.7, 139.7, 108.7, 139.7, 4.57, 6.00, 22, 28, 26, nil},
+              {63.9, 142.3, 64.9, 142.3, 11.82, 0.00, 13, 29, 221, nil},
+              {107.9, 450.1, 108.9, 450.1, 52.1, nil, 22, 90, 40, nil}
             ] do
           %{
             car_id: car.id,
@@ -854,6 +854,7 @@ defmodule TeslaMateWeb.GeoFenceLiveTest do
             start_rated_range_km: srr,
             end_rated_range_km: err,
             charge_energy_added: ca,
+            charge_energy_used: input,
             start_battery_level: sl,
             end_battery_level: el,
             duration_min: d,
