@@ -79,7 +79,10 @@ def _nearest(db, timestamp, low, high, vin):
         if tick >= timestamp and right is None:
             right = tick
         delta = abs(tick - timestamp)
-        for index, value in enumerate(_clean(row)):
+        for index, (field, value) in enumerate(zip(("soc","odometer","range"), _clean(row))):
+            if delta == 0 and field in row.get("_conflicts", ()):
+                best[index], distance[index] = None, 0
+                continue
             if value is None:
                 continue
             if delta < distance[index]:
