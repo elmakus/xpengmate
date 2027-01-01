@@ -1,4 +1,5 @@
 """A retained activity flag is not a fresh signal from the vehicle."""
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -19,3 +20,15 @@ class NativeFreshnessTest(unittest.IsolatedAsyncioTestCase):
             self.assertIs(Engine._is_active(engine),active)
             self.assertEqual(tesla_vehicle_state(data_age_seconds=age,mqtt_connected=connected,
                 charging=True,driving=False),"online" if active else "offline")
+
+    async def test_vehicle_data_cannot_retimestamp_measurements_during_outage(self):
+        snapshot = Telemetry(vin="SYNTH", now_ms=200000, data_ms=1000,
+            data_age_seconds=199, mqtt_connected=False, raw={"instant":{"drive":{"shift_state":1}}})
+        p=TeslaMateProvider(StaticSource([snapshot]),ProviderOptions(token="synthetic",port=0))
+        p._prepared()
+        car_id=p._cars[snapshot.vin].ids[0]
+        response=await p._handle_vehicle_data(SimpleNamespace(match_info={"vehicle_id":str(car_id)}))
+        body=json.loads(response.text)["response"]
+        self.assertEqual(body["state"],"offline")
+        for key in ("drive_state","charge_state","climate_state"):
+            self.assertIsNone(body.get(key))
