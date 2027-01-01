@@ -310,7 +310,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "WITH latest AS (\n  SELECT id, end_date FROM charging_processes\n  WHERE car_id = $car_id ORDER BY start_date DESC, id DESC LIMIT 1\n)\nSELECT $__time(c.date), c.charger_voltage AS \"Charging Voltage [V]\"\nFROM latest\nCROSS JOIN LATERAL (\n  SELECT date, charger_voltage FROM charges\n  WHERE charging_process_id = latest.id AND date <= COALESCE(latest.end_date, 'infinity')\n  ORDER BY date DESC, id DESC LIMIT 1\n) c\nWHERE latest.end_date IS NULL;",
+          "rawSql": "WITH latest AS (\n  SELECT id, end_date FROM charging_processes\n  WHERE car_id = $car_id ORDER BY start_date DESC, id DESC LIMIT 1\n)\nSELECT $__time(c.date), c.charger_voltage AS \"Charging Voltage [V]\"\nFROM latest\nCROSS JOIN LATERAL (\n  SELECT date, charger_voltage FROM (\n    SELECT id, date, charger_voltage FROM charges\n    WHERE charging_process_id = latest.id OFFSET 0\n  ) owned\n  ORDER BY date DESC, id DESC LIMIT 1\n) c\nWHERE latest.end_date IS NULL;",
           "refId": "A",
           "sql": {
             "columns": [
@@ -406,7 +406,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "WITH latest AS (\n  SELECT id, end_date FROM charging_processes\n  WHERE car_id = $car_id ORDER BY start_date DESC, id DESC LIMIT 1\n)\nSELECT $__time(c.date), c.charger_power AS \"Power [kW]\"\nFROM latest\nCROSS JOIN LATERAL (\n  SELECT date, charger_power FROM charges\n  WHERE charging_process_id = latest.id AND date <= COALESCE(latest.end_date, 'infinity')\n  ORDER BY date DESC, id DESC LIMIT 1\n) c\nWHERE latest.end_date IS NULL;",
+          "rawSql": "WITH latest AS (\n  SELECT id, end_date FROM charging_processes\n  WHERE car_id = $car_id ORDER BY start_date DESC, id DESC LIMIT 1\n)\nSELECT $__time(c.date), c.charger_power AS \"Power [kW]\"\nFROM latest\nCROSS JOIN LATERAL (\n  SELECT date, charger_power FROM (\n    SELECT id, date, charger_power FROM charges\n    WHERE charging_process_id = latest.id OFFSET 0\n  ) owned\n  ORDER BY date DESC, id DESC LIMIT 1\n) c\nWHERE latest.end_date IS NULL;",
           "refId": "A",
           "sql": {
             "columns": [
