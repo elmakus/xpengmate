@@ -10,7 +10,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'cannot be suspended while charing is not complete' (streaming): a Charging poll enters :charging, the declared suspend_logging call is rejected from that state (charging_in_progress, pinned in the calls section), Stopped completes the charging process. Ends asleep so the replay stays repeat-neutral.",
+  "description": "Conversion of 'cannot be suspended while charing is not complete' (streaming): a Charging poll enters :charging, the declared suspend_logging call is rejected from that state (charging_in_progress, pinned in the calls section), Stopped completes the charging process. Ends asleep so the replay stays repeat-neutral. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp. Charge geometry and location-based pricing are not proof without a timely acquisition; the separate measured telemetry remains retained.",
   "events": [
     {
       "snapshot": true,

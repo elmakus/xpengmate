@@ -10,7 +10,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'Transitions directly into charging state' (streaming enabled): the second payload is already Charging. Complete/Unplugged frames and an asleep tail are added so the replay ends repeat-neutral (the original parked the API mock instead).",
+  "description": "Conversion of 'Transitions directly into charging state' (streaming enabled): the second payload is already Charging. Complete/Unplugged frames and an asleep tail are added so the replay ends repeat-neutral (the original parked the API mock instead). XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp. Charge geometry and location-based pricing are not proof without a timely acquisition; the separate measured telemetry remains retained.",
   "events": [
     {
       "vehicle": {

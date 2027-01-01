@@ -48,7 +48,10 @@
         "locked": null,
         "longitude": 13.4,
         "model": "3",
-        "observed_nil": ["shift_state", "speed"],
+        "observed_nil": [
+          "shift_state",
+          "speed"
+        ],
         "odometer": 16093.44,
         "outside_temp": "12.5",
         "passenger_front_door_open": null,
@@ -101,6 +104,7 @@
         "req_not_unlocked": false,
         "suspend_after_idle_min": 100000,
         "suspend_min": 100000,
+        "usable_kwh_new": null,
         "use_streaming_api": true
       }
     ],
@@ -154,6 +158,7 @@
         "elevation": null,
         "est_battery_range_km": "370.95",
         "fan_status": null,
+        "gps_as_of": null,
         "id": "position_1",
         "ideal_battery_range_km": "402.34",
         "inside_temp": "18.0",
@@ -168,6 +173,7 @@
         "power": 0,
         "rated_battery_range_km": "386.24",
         "speed": null,
+        "streamed": null,
         "tpms_pressure_fl": null,
         "tpms_pressure_fr": null,
         "tpms_pressure_rl": null,
@@ -186,6 +192,7 @@
         "elevation": null,
         "est_battery_range_km": "370.95",
         "fan_status": null,
+        "gps_as_of": null,
         "id": "position_2",
         "ideal_battery_range_km": "402.34",
         "inside_temp": "18.0",
@@ -200,6 +207,7 @@
         "power": 0,
         "rated_battery_range_km": "386.24",
         "speed": null,
+        "streamed": false,
         "tpms_pressure_fl": null,
         "tpms_pressure_fr": null,
         "tpms_pressure_rl": null,

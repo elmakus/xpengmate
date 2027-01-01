@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'logs a full drive': parked online, then D/N/R frames, then parked. One closed drive with the R frame's negative speed included.",
+  "description": "Conversion of 'logs a full drive': parked online, then D/N/R frames, then parked. One closed drive with the R frame's negative speed included. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp. Terrain is queued only for closed drives with proven dated GPS and source ownership; measured stream heights remain valid, missing heights are not zero grades.",
   "events": [
     {
       "vehicle": {

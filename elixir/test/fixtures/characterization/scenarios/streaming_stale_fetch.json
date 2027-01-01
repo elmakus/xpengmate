@@ -11,7 +11,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'discards fetch result' (streaming): while frames drive the vehicle, a poll result whose drive_state is older than the last frame is discarded ('Discarded stale fetch result') instead of ending the drive; the following fresh poll closes it. The golden pins that the drive survives the stale poll: it ends at the fresh poll's timestamp with all frame positions intact.",
+  "description": "Conversion of 'discards fetch result' (streaming): while frames drive the vehicle, a poll result whose drive_state is older than the last frame is discarded ('Discarded stale fetch result') instead of ending the drive; the following fresh poll closes it. The golden pins that the drive survives the stale poll: it ends at the fresh poll's timestamp with all frame positions intact. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp.",
   "events": [
     {
       "snapshot": true,

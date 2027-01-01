@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'continues a drive after a short offline period while driving': 4 minutes offline mid-drive — below the drive timeout, so the same drive continues after the gap and closes normally.",
+  "description": "Conversion of 'continues a drive after a short offline period while driving': 4 minutes offline mid-drive \u2014 below the drive timeout, so the same drive continues after the gap and closes normally. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp. Terrain is queued only for closed drives with proven dated GPS and source ownership; measured stream heights remain valid, missing heights are not zero grades.",
   "events": [
     {
       "vehicle": {

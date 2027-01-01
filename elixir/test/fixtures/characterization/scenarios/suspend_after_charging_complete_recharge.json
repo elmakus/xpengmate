@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'continues charging if suspending wasn't successful' (streaming): identical to suspend_after_charging_complete up to the suspend, then a Charging poll arrives while suspended \u2014 the online handler covers :suspended and starts a second charging process from it; a further Charging poll adds a charge to it, and the Complete terminal closes it (a Charging terminal would write a charges row on every serve and is not repeat-neutral). Pin: two charging_processes rows with distinct ids, both closed, the second with its own charges.",
+  "description": "Conversion of 'continues charging if suspending wasn't successful' (streaming): identical to suspend_after_charging_complete up to the suspend, then a Charging poll arrives while suspended \u2014 the online handler covers :suspended and starts a second charging process from it; a further Charging poll adds a charge to it, and the Complete terminal closes it (a Charging terminal would write a charges row on every serve and is not repeat-neutral). Pin: two charging_processes rows with distinct ids, both closed, the second with its own charges. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp. Charge geometry and location-based pricing are not proof without a timely acquisition; the separate measured telemetry remains retained.",
   "events": [
     {
       "snapshot": true,

@@ -8,7 +8,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Harness self-test \u2014 machinery evidence, not a behaviour contract. Exercises seed.positions: one position row is inserted before the vehicle starts, the first fetch finds the car asleep with a bare payload, and the vehicle restores the seeded values into its summary \u2014 battery level, odometer and ranges appear as topics, while historical GPS stays in the seeded row without any API payload carrying them. The seeded row is the only positions row.",
+  "description": "Harness self-test \u2014 machinery evidence, not a behaviour contract. Exercises seed.positions: one position row is inserted before the vehicle starts, the first fetch finds the car asleep with a bare payload, and the vehicle restores the seeded values into its summary \u2014 battery level, odometer and ranges appear as topics, while historical GPS stays in the seeded row without any API payload carrying them. The seeded row is the only positions row. XPeng fork: C1 cannot restore retained GPS from an undated historical seed.",
   "events": [
     {
       "vehicle": {

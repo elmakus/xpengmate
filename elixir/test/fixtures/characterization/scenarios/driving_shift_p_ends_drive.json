@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'shift_state P ends the drive': D, D, then P — the P frame closes the drive and its position belongs to the drive.",
+  "description": "Conversion of 'shift_state P ends the drive': D, D, then P \u2014 the P frame closes the drive and its position belongs to the drive. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp. Terrain is queued only for closed drives with proven dated GPS and source ownership; measured stream heights remain valid, missing heights are not zero grades.",
   "events": [
     {
       "vehicle": {

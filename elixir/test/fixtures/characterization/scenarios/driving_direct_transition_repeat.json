@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Three identical N polls in a row (polling): the vehicle parks, the next poll is already in N and starts the drive, and the same N payload \u2014 same timestamp, position and odometer \u2014 is served twice more. Each serve inserts a position: the drive holds three positions from three identical polls, no repeat is deduplicated. A parked terminal ends the drive and the replay stays repeat-neutral; this is the repeat coverage the original 'transitions directly into driving state' pinned by serving the N frame forever, expressed with a bounded repeat.",
+  "description": "Three identical N polls in a row (polling): the vehicle parks, the next poll is already in N and starts the drive, and the same N payload \u2014 same timestamp, position and odometer \u2014 is served twice more. Each serve inserts a position: the drive holds three positions from three identical polls, no repeat is deduplicated. A parked terminal ends the drive and the replay stays repeat-neutral; this is the repeat coverage the original 'transitions directly into driving state' pinned by serving the N frame forever, expressed with a bounded repeat. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp. Terrain is queued only for closed drives with proven dated GPS and source ownership; measured stream heights remain valid, missing heights are not zero grades.",
   "events": [
     {
       "vehicle": {

@@ -11,7 +11,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'times out a drive when being offline for too long' and its underground-parking twin: the vehicle goes offline mid-drive and never returns. The drive is closed by timeout and the state machine transitions to offline. A clock event moves the replay 16 minutes past the last drive position while the vehicle stays offline, so the drive timeout falls deterministically in the cycle after it and the awaited offline state gates the row.",
+  "description": "Conversion of 'times out a drive when being offline for too long' and its underground-parking twin: the vehicle goes offline mid-drive and never returns. The drive is closed by timeout and the state machine transitions to offline. A clock event moves the replay 16 minutes past the last drive position while the vehicle stays offline, so the drive timeout falls deterministically in the cycle after it and the awaited offline state gates the row. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp. Terrain is queued only for closed drives with proven dated GPS and source ownership; measured stream heights remain valid, missing heights are not zero grades.",
   "events": [
     {
       "vehicle": {

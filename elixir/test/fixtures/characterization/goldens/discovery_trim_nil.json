@@ -10,6 +10,7 @@
         "req_not_unlocked": false,
         "suspend_after_idle_min": 100000,
         "suspend_min": 100000,
+        "usable_kwh_new": null,
         "use_streaming_api": false
       }
     ],
@@ -50,6 +51,7 @@
         "elevation": null,
         "est_battery_range_km": "370.15",
         "fan_status": null,
+        "gps_as_of": null,
         "id": "position_1",
         "ideal_battery_range_km": "402.34",
         "inside_temp": "18.0",
@@ -64,6 +66,7 @@
         "power": 0,
         "rated_battery_range_km": "386.24",
         "speed": null,
+        "streamed": false,
         "tpms_pressure_fl": null,
         "tpms_pressure_fr": null,
         "tpms_pressure_rl": null,
@@ -966,7 +969,9 @@
           }
         },
         "device": {
-          "identifiers": ["teslamate_car_$car"],
+          "identifiers": [
+            "teslamate_car_$car"
+          ],
           "manufacturer": "Tesla",
           "model": "Model 3 (Deep Blue, Pinwheel 18\" Wheels)",
           "name": "blue",
@@ -1067,7 +1072,6 @@
     "teslamate/cars/$car/driver_front_window_open": [""],
     "teslamate/cars/$car/driver_rear_door_open": [""],
     "teslamate/cars/$car/driver_rear_window_open": [""],
-    "teslamate/cars/$car/elevation": [""],
     "teslamate/cars/$car/est_battery_range_km": ["370.15"],
     "teslamate/cars/$car/exterior_color": ["DeepBlue"],
     "teslamate/cars/$car/frunk_open": [""],

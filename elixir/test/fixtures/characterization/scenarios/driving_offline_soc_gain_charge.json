@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'interprets a significant offline period while driving with SOC gains as charge session': 5 minutes offline mid-drive, battery 20% -> 80%. The open drive is closed by timeout and a charge session is inferred from the SOC delta.",
+  "description": "Conversion of 'interprets a significant offline period while driving with SOC gains as charge session': 5 minutes offline mid-drive, battery 20% -> 80%. The open drive is closed by timeout and a charge session is inferred from the SOC delta. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp. Charge geometry and location-based pricing are not proof without a timely acquisition; the separate measured telemetry remains retained. Terrain is queued only for closed drives with proven dated GPS and source ownership; measured stream heights remain valid, missing heights are not zero grades.",
   "events": [
     {
       "vehicle": {

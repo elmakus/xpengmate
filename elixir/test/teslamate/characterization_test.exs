@@ -4,13 +4,113 @@ defmodule TeslaMate.CharacterizationTest do
   alias TeslaMate.Characterization
 
   test "startup requires the exact ordered retained cleanup, no extra or missing publishes" do
-    expected = for key <- ~w(healthy latitude longitude location geofence),
-      do: {"teslamate/cars/9/#{key}", "", [retain: true, qos: 1]}
+    expected =
+      for key <- ~w(healthy latitude longitude location geofence),
+          do: {"teslamate/cars/9/#{key}", "", [retain: true, qos: 1]}
+
     assert Characterization.assert_startup_car_topics!(expected, 9)
-    wrong = List.replace_at(expected, 1, {"teslamate/cars/9/latitude", "0", [retain: true, qos: 1]})
-    for bad <- [tl(expected), Enum.drop(expected, -1), expected ++ [List.last(expected)], Enum.reverse(expected), wrong] do
-      assert_raise ExUnit.AssertionError, fn -> Characterization.assert_startup_car_topics!(bad, 9) end
+
+    wrong =
+      List.replace_at(expected, 1, {"teslamate/cars/9/latitude", "0", [retain: true, qos: 1]})
+
+    for bad <- [
+          tl(expected),
+          Enum.drop(expected, -1),
+          expected ++ [List.last(expected)],
+          Enum.reverse(expected),
+          wrong
+        ] do
+      assert_raise ExUnit.AssertionError, fn ->
+        Characterization.assert_startup_car_topics!(bad, 9)
+      end
     end
+  end
+
+  @tag :tmp_dir
+  test "a separately declared synthetic acquisition permits charge attribution, unlike undated telemetry",
+       %{tmp_dir: tmp} do
+    path =
+      Path.expand("../fixtures/characterization/scenarios/charging_in_geofence.json", __DIR__)
+
+    # This test intentionally supplies a fresh acquisition only for charge start;
+    # the persisted undated scenario independently guards the negative case.
+    scenario = path |> File.read!() |> Jason.decode!()
+
+    events =
+      Enum.map(scenario["events"], fn
+        %{"vehicle" => %{"charge_state" => %{"charging_state" => "Starting"}}} = event ->
+          put_in(event, ["vehicle", "drive_state", "gps_as_of"], 1_704_067_210)
+
+        other ->
+          other
+      end)
+
+    pair = tmp_pair(tmp, "charge_confirmed_fix", %{scenario | "events" => events})
+    Characterization.record_pair(pair)
+    data = pair.golden_path |> File.read!() |> Jason.decode!()
+    [session] = data["database"]["charging_processes"]
+    assert session["geofence_id"] == "geofence_1"
+    assert session["cost"] == "0.95"
+    assert session["address_id"] == "address_1"
+    pos = Enum.find(data["database"]["positions"], &(&1["id"] == session["position_id"]))
+    assert pos["gps_as_of"] == "2024-01-01T00:00:10.000000"
+    assert pos["streamed"] == false
+    assert pos["latitude"] == "52.514521"
+    assert pos["longitude"] == "13.350144"
+  end
+
+  @tag :tmp_dir
+  test "dated synthetic gap polls support closed-drive terrain while undated ones do not", %{
+    tmp_dir: tmp
+  } do
+    path =
+      Path.expand(
+        "../fixtures/characterization/scenarios/streaming_drive_stream_gap_repair.json",
+        __DIR__
+      )
+
+    scenario = path |> File.read!() |> Jason.decode!()
+    # Independent explicit measurement clocks for the four synthetic gap polls
+    # and closing poll. No timestamp is manufactured for wire/seed/legacy rows.
+    fixes = %{
+      1_704_067_230_000 => 1_704_067_230,
+      1_704_067_240_000 => 1_704_067_240,
+      1_704_067_250_000 => 1_704_067_250,
+      1_704_067_260_000 => 1_704_067_260,
+      1_704_067_270_000 => 1_704_067_270
+    }
+
+    events =
+      Enum.map(scenario["events"], fn
+        %{"vehicle" => %{"drive_state" => %{"timestamp" => ms}}} = event
+        when is_map_key(fixes, ms) ->
+          put_in(event, ["vehicle", "drive_state", "gps_as_of"], fixes[ms])
+
+        other ->
+          other
+      end)
+
+    # The upstream fixture expected failure during insert and success during
+    # repair. W5 deliberately makes no insert-time terrain lookup; here declare
+    # available terrain on the first queued post-close pass.
+    terrain = Enum.map(scenario["terrain"], &Map.delete(&1, "unavailable_lookups"))
+
+    pair =
+      tmp_pair(tmp, "terrain_confirmed_gap", %{
+        scenario
+        | "events" => events,
+          "terrain" => terrain
+      })
+
+    Characterization.record_pair(pair)
+    data = pair.golden_path |> File.read!() |> Jason.decode!()
+    [drive] = data["database"]["drives"]
+    positions = data["database"]["positions"]
+    repaired = Enum.filter(positions, &(&1["streamed"] == false and not is_nil(&1["elevation"])))
+    assert Enum.map(repaired, & &1["elevation"]) == [61, 58, 70]
+    assert Enum.all?(repaired, &is_binary(&1["gps_as_of"]))
+    assert drive["ascent"] == 43
+    assert drive["descent"] == 3
   end
 
   test "no orphaned goldens" do
@@ -112,7 +212,7 @@ defmodule TeslaMate.CharacterizationTest do
         %{"stream" => "1704067210000,0,621.4,60,10,120,52.5,13.4,0,,180,200,300"}
       ])
 
-    assert_raise RuntimeError, ~r/cannot end in a stream, call or clock event/, fn ->
+    assert_raise RuntimeError, ~r/cannot end in a stream, call, clock or repair event/, fn ->
       Characterization.record_pair(tmp_pair(tmp, "stream_terminal", scenario))
     end
   end
@@ -193,9 +293,56 @@ defmodule TeslaMate.CharacterizationTest do
         %{"call" => "suspend_logging"}
       ])
 
-    assert_raise RuntimeError, ~r/cannot end in a stream, call or clock event/, fn ->
+    assert_raise RuntimeError, ~r/cannot end in a stream, call, clock or repair event/, fn ->
       Characterization.record_pair(tmp_pair(tmp, "call_terminal", scenario))
     end
+  end
+
+  @tag :tmp_dir
+  test "a scenario ending in a repair event raises", %{tmp_dir: tmp} do
+    scenario =
+      base_scenario("repair terminal probe", [
+        park_event(1_704_067_200_000),
+        %{"repair" => "elevation"}
+      ])
+
+    assert_raise RuntimeError, ~r/cannot end in a stream, call, clock or repair event/, fn ->
+      Characterization.record_pair(tmp_pair(tmp, "repair_terminal", scenario))
+    end
+  end
+
+  @tag :tmp_dir
+  test "an unsupported repair raises", %{tmp_dir: tmp} do
+    scenario =
+      base_scenario("repair whitelist probe", [
+        %{"repair" => "charges"},
+        park_event(1_704_067_200_000)
+      ])
+
+    assert_raise ArgumentError, ~r/unsupported repair "charges"/, fn ->
+      Characterization.record_pair(tmp_pair(tmp, "repair_whitelist", scenario))
+    end
+  end
+
+  @tag :tmp_dir
+  test "a close_drive repair without an open drive raises", %{tmp_dir: tmp} do
+    scenario =
+      base_scenario("close_drive without an open drive probe", [
+        park_event(1_704_067_200_000),
+        %{"repair" => "close_drive"},
+        park_event(1_704_067_210_000)
+      ])
+
+    # The repair runs in the API mock's proxy task, whose crash ends the
+    # replay; the named error is in the log.
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert_raise ExUnit.AssertionError, fn ->
+          Characterization.record_pair(tmp_pair(tmp, "close_drive_without_drive", scenario))
+        end
+      end)
+
+    assert log =~ "a close_drive repair needs exactly one open drive, found 0"
   end
 
   @tag :tmp_dir
@@ -272,7 +419,7 @@ defmodule TeslaMate.CharacterizationTest do
         %{"clock" => 1_704_067_500_000}
       ])
 
-    assert_raise RuntimeError, ~r/cannot end in a stream, call or clock event/, fn ->
+    assert_raise RuntimeError, ~r/cannot end in a stream, call, clock or repair event/, fn ->
       Characterization.record_pair(tmp_pair(tmp, "clock_terminal", scenario))
     end
   end
@@ -421,6 +568,32 @@ defmodule TeslaMate.CharacterizationTest do
   end
 
   @tag :tmp_dir
+  test "an import seed state the changeset rejects raises", %{tmp_dir: tmp} do
+    scenario =
+      import_seed_scenario("import seed rejected probe", "1YYSA1YYYFF08YYYY", %{
+        "state" => "parked",
+        "start_date" => "2018-01-02T00:00:00Z"
+      })
+
+    assert_raise ArgumentError, ~r/seed.states row rejected/, fn ->
+      Characterization.record_pair(tmp_pair(tmp, "import_seed_rejected", scenario))
+    end
+  end
+
+  @tag :tmp_dir
+  test "an import seed whose car the import does not take raises", %{tmp_dir: tmp} do
+    scenario =
+      import_seed_scenario("import seed other car probe", "5YJ3E1EA1KF000001", %{
+        "state" => "online",
+        "start_date" => "2018-01-02T00:00:00Z"
+      })
+
+    assert_raise ArgumentError, ~r/not the seeded car/, fn ->
+      Characterization.record_pair(tmp_pair(tmp, "import_seed_other_car", scenario))
+    end
+  end
+
+  @tag :tmp_dir
   test "a golden without the interactions section diverges from a replay that records one",
        %{tmp_dir: tmp} do
     t0 = 1_704_067_200_000
@@ -519,6 +692,21 @@ defmodule TeslaMate.CharacterizationTest do
         "suspend_min" => 100_000
       },
       "events" => events
+    }
+  end
+
+  # The files of 23_asleep_with_unreadable_date hold the car
+  # 1YYSA1YYYFF08YYYY (vid 1111111111, an eid LineParser draws from
+  # 1..65536); the seeded car takes a vid and an eid outside them, so only
+  # the vin decides whether the import takes it.
+  defp import_seed_scenario(description, vin, state) do
+    %{
+      "description" => description,
+      "csv_import" => %{"directory" => "23_asleep_with_unreadable_date", "timezone" => "Etc/UTC"},
+      "seed" => %{
+        "car" => %{"eid" => 100_000, "vid" => 100_000, "vin" => vin},
+        "states" => [state]
+      }
     }
   end
 

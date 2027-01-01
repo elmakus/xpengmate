@@ -11,7 +11,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'updates the geofence from streaming positions' (streaming): a drive driven purely by wire frames crosses two geofences — Zone A, Zone B, open country, back to Zone A — resolved against the real TeslaMate.Locations. The golden pins the geofence transitions in the MQTT geofence topic alongside the frame positions. The original test asserted the transitions against a mocked locations dependency; here the polygon math itself is under the pin.",
+  "description": "Conversion of 'updates the geofence from streaming positions' (streaming): a drive driven purely by wire frames crosses two geofences \u2014 Zone A, Zone B, open country, back to Zone A \u2014 resolved against the real TeslaMate.Locations. The golden pins the geofence transitions in the MQTT geofence topic alongside the frame positions. The original test asserted the transitions against a mocked locations dependency; here the polygon math itself is under the pin. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp.",
   "events": [
     {
       "snapshot": true,

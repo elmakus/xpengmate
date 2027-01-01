@@ -10,6 +10,7 @@
         "req_not_unlocked": false,
         "suspend_after_idle_min": 100000,
         "suspend_min": 100000,
+        "usable_kwh_new": null,
         "use_streaming_api": true
       }
     ],
@@ -50,6 +51,7 @@
         "elevation": null,
         "est_battery_range_km": "268.07",
         "fan_status": 0,
+        "gps_as_of": null,
         "id": "position_1",
         "ideal_battery_range_km": "315.06",
         "inside_temp": "20.1",
@@ -64,6 +66,7 @@
         "power": 0,
         "rated_battery_range_km": "315.06",
         "speed": null,
+        "streamed": null,
         "tpms_pressure_fl": null,
         "tpms_pressure_fr": null,
         "tpms_pressure_rl": null,

@@ -10,7 +10,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'resumes logging when starting to charge' (streaming, suspended): a frame with negative power and no shift state wakes the suspended machine into online, the immediate poll reports Charging and one charging process is logged until Stopped. Ends asleep so the replay stays repeat-neutral.",
+  "description": "Conversion of 'resumes logging when starting to charge' (streaming, suspended): a frame with negative power and no shift state wakes the suspended machine into online, the immediate poll reports Charging and one charging process is logged until Stopped. Ends asleep so the replay stays repeat-neutral. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp. Charge geometry and location-based pricing are not proof without a timely acquisition; the separate measured telemetry remains retained.",
   "events": [
     {
       "snapshot": true,

@@ -10,7 +10,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "The first two charging samples carry energy and SoC without a standardized battery range. All four real samples must be retained with their own timestamps; unknown ranges remain null.",
+  "description": "The first two charging samples carry energy and SoC without a standardized battery range. All four real samples must be retained with their own timestamps; unknown ranges remain null. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp. Charge geometry and location-based pricing are not proof without a timely acquisition; the separate measured telemetry remains retained.",
   "events": [
     {
       "vehicle": {

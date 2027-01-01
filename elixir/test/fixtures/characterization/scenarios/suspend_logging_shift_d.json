@@ -11,7 +11,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'cannot be suspended if shift_state is D' (streaming): the D poll starts a drive, the declared suspend_logging call is rejected from :driving without a strict fetch (vehicle_not_parked, pinned in the calls section), the following P poll closes the drive. Ends asleep so the replay stays repeat-neutral.",
+  "description": "Conversion of 'cannot be suspended if shift_state is D' (streaming): the D poll starts a drive, the declared suspend_logging call is rejected from :driving without a strict fetch (vehicle_not_parked, pinned in the calls section), the following P poll closes the drive. Ends asleep so the replay stays repeat-neutral. XPeng fork: The original upstream address expectation is intentionally replaced by NULL endpoint address in the XPeng fork: these synthetic legacy observations have no independently confirmed fix timestamp. Terrain is queued only for closed drives with proven dated GPS and source ownership; measured stream heights remain valid, missing heights are not zero grades.",
   "events": [
     {
       "snapshot": true,
