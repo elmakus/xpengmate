@@ -27,11 +27,13 @@ import json
 import logging
 import os
 import sys
+import tempfile
 import zipfile
 from export_receipts import ATTEMPTS, note_attempt, STAGES, GroupHeld, alias, lookup_receipt, overlapping_groups
 from pathlib import Path
 from typing import Any
 
+from export_inbox import MAX_FILE_BYTES, MAX_BATCH_BYTES
 from history_writer import writer, WriterBusy
 from export_owned import allow_revision, ownership, digest
 from dataclasses import asdict
@@ -191,9 +193,9 @@ class Importer:
     def state_windows(self):
         # Match staged observations at their actual instant; casting epoch to bigint rounds.
         rows=self.conn.execute("""
-            SELECT id, extract(epoch FROM start_date), extract(epoch FROM coalesce(end_date,start_date))
+            SELECT id, extract(epoch FROM start_date), extract(epoch FROM end_date)
             FROM states WHERE car_id=%s""",(self.store.car_id,))
-        return [(i,float(a),float(b)) for i,a,b in rows]
+        return [(i,float(a),float(b) if b is not None else None) for i,a,b in rows]
 
     def tracked_export_ids(self, kind: str) -> dict[int, str]:
         with self.conn.cursor() as cur:
@@ -441,7 +443,9 @@ class Importer:
                     proposed.append(("asleep", end, next_start))
         for state, start, end in proposed:
             # Export spans abut each other; a shared boundary is not overlap.
-            overlaps=[row for row in existing if start<row[2] and end>row[1]]
+            if any(end > a and b is None for _,a,b in existing):
+                raise GroupHeld("overlapping_open_state")
+            overlaps=[row for row in existing if row[2] is not None and start<row[2] and end>row[1]]
             if overlaps:
                 self.skipped_states+=1
                 if len(overlaps)==1:
@@ -579,6 +583,32 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
     """Freeze an overlapping set's proof and its rows in a single writer transaction."""
     vin=vin.strip().upper()
     result={"ok":True,"files":[],"groups_committed":0,"duplicates":0}
+    frozen = {}
+    used = 0
+
+    def freeze(source):
+        # Every parser, validator, enrichment and receipt must see the very same bytes.
+        nonlocal used
+        source = Path(source)
+        if source in frozen:
+            return frozen[source]
+        folder = Path(tempfile.mkdtemp(dir=scratch))
+        path = folder / source.name
+        hasher = hashlib.sha256()
+        size = 0
+        with source.open("rb") as original, path.open("xb") as out:
+            for chunk in iter(lambda: original.read(1024*1024), b""):
+                size += len(chunk)
+                if size > MAX_FILE_BYTES or used + size > MAX_BATCH_BYTES:
+                    path.unlink()
+                    raise GroupHeld("source_snapshot_size_limit")
+                hasher.update(chunk)
+                out.write(chunk)
+        used += size
+        path.chmod(0o400)
+        frozen[source] = path, hasher.hexdigest()
+        return frozen[source]
+
     def outcome(sha,state,reason=None):
         result["files"].append({"sha256":sha,"state":state,"retry":state in ("busy","failed","held"),
                                 **({"reason":reason} if reason else {})})
@@ -606,7 +636,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
         return result
 
     try:
-        with writer(dsn,conn) as locked:
+        with writer(dsn,conn) as locked, tempfile.TemporaryDirectory(prefix="xpeng-history-") as scratch:
             # A legacy table can precede this version, but its rows are never
             # silently upgraded on the basis of a filename or timestamp.
             with locked.transaction():
@@ -617,8 +647,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
             for raw in paths:
                 sha=None
                 try:
-                    path=Path(raw)
-                    sha=file_sha256(str(path))
+                    path,sha=freeze(raw)
                     with locked.transaction():
                         alias(locked,vin,path.name,sha)
                     state=lookup_receipt(locked,vin,sha)["state"]
@@ -631,7 +660,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                         inputs[sha]["aliases"].append(path.name)
                         continue
                     validate_destinations(locked,[str(path)],vin)
-                    data=parse_zip(str(path))
+                    data=parse_zip(str(path),verified_vin=vin)
                     if data.timer_start is None or data.timer_end is None:
                         raise GroupHeld("missing_coverage")
                     inputs[sha]={"sha":sha,"path":str(path),"aliases":[path.name],"lo":data.timer_start,
@@ -670,7 +699,10 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                         sha=item["sha"]
                         if lookup_receipt(locked,vin,sha)["state"] not in ("committed","pending_correction") or sha not in retained_by_sha:
                             raise GroupHeld("missing_verified_prior_bytes")
-                        item["path"]=retained_by_sha[sha]
+                        stable,actual = freeze(retained_by_sha[sha])
+                        if actual != sha:
+                            raise GroupHeld("source_changed")
+                        item["path"]=str(stable)
                     sources=[i["path"] for i in group]
                     validate_destinations(locked,sources,vin)
                     with parse_for_import(sources,verified_vin=vin) as (merged,samples), locked.transaction():
