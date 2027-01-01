@@ -5,7 +5,7 @@ COPY --chmod=444 NOTICE LICENSE /legal/
 
 # Ensure selecting a tag that is available for arm64 and amd64
 # https://hub.docker.com/r/grafana/grafana/tags
-FROM grafana/grafana:13.2.3
+FROM grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
 
 ENV GF_ANALYTICS_REPORTING_ENABLED=false \
     GF_ANALYTICS_CHECK_FOR_UPDATES=false \
@@ -35,16 +35,21 @@ ENV GF_ANALYTICS_REPORTING_ENABLED=false \
 
 COPY --from=legal /legal/ /usr/share/doc/teslamate/
 
-USER grafana
+USER root
+COPY --chmod=444 grafana/logo.svg /usr/share/grafana/public/build/img/grafana_icon.svg
+COPY --chmod=444 grafana/favicon.png /usr/share/grafana/public/build/img/fav32.png
+COPY --chmod=444 grafana/xpengmate-hero.jpg /usr/share/grafana/public/img/xpengmate-hero.jpg
+COPY --chmod=444 grafana/apple-touch-icon.png /usr/share/grafana/public/build/img/apple-touch-icon.png
 
-COPY grafana/logo.svg /usr/share/grafana/public/build/img/grafana_icon.svg
-
-RUN LOGO_PATH=$(find /usr/share/grafana/public/build/static/img/ -type f -name 'grafana_icon.*.svg') && \
-    cp /usr/share/grafana/public/build/img/grafana_icon.svg "$LOGO_PATH" || true
-
-COPY grafana/favicon.png /usr/share/grafana/public/build/img/fav32.png
-COPY grafana/xpengmate-hero.jpg /usr/share/grafana/public/img/xpengmate-hero.jpg
-COPY grafana/apple-touch-icon.png /usr/share/grafana/public/build/img/apple-touch-icon.png
+# The boot HTML and frontend bundles use different asset paths. Fail the
+# build if the pinned frontend ever stops providing its hashed logo.
+RUN set -eu; cd /usr/share/grafana/public; \
+    cp build/img/grafana_icon.svg img/grafana_icon.svg; \
+    cp build/img/fav32.png img/fav32.png; \
+    cp build/img/apple-touch-icon.png img/apple-touch-icon.png; \
+    for f in build/static/img/grafana_icon.*.svg; do \
+        test -f "$f"; cp build/img/grafana_icon.svg "$f"; cmp build/img/grafana_icon.svg "$f"; \
+    done
 
 COPY grafana/datasource.yml /etc/grafana/provisioning/datasources/
 COPY grafana/dashboards.yml /etc/grafana/provisioning/dashboards/
@@ -55,7 +60,6 @@ COPY grafana/dashboards/*.json /dashboards/
 # The build context comes from a filesystem with restrictive modes, and
 # BuildKit's COPY preserves them; Grafana runs as `grafana` and must be able to
 # read the provisioning files. Normalise before dropping back.
-USER root
 RUN chmod -R a+rX /etc/grafana/provisioning /dashboards /dashboards_internal \
     /dashboards_reports /usr/share/grafana/public/build/img /usr/share/grafana/public/img /usr/share/doc/teslamate
 
