@@ -11,7 +11,11 @@
 # COMPOSE_PROJECT_NAME=xpengmate comes from .env: Compose v1 has no top-level name.
 services:
   xpengmate:
-    build: .
+    build:
+      context: .
+      # Optional. Pass the checked-out XPengMate revision, never the TeslaMate tag.
+      args:
+        - TESLAMATE_REVISION
     image: xpengmate:local
     restart: always
     environment:

@@ -614,7 +614,7 @@ defmodule TeslaMateWeb.SettingsLiveTest do
         assert {:ok, _view, html} = live(conn, "/settings")
         html = Floki.parse_document!(html)
 
-        assert "#{TeslaMate.Version.version()} (Update available: 1.1.3)" ==
+        assert "#{TeslaMate.Version.describe()} (Update available: 1.1.3)" ==
                  html
                  |> Floki.find(".about tr:first-child td")
                  |> Floki.text()
@@ -622,7 +622,7 @@ defmodule TeslaMateWeb.SettingsLiveTest do
 
         assert [
                  {"a",
-                  [_, {"href", "https://github.com/teslamate-org/teslamate/releases"}, _, _, _],
+                  [_, {"href", "https://github.com/xpengtoolkit/xpengmate/releases"}, _, _, _],
                   [_, {_, _, ["Update available: 1.1.3"]}]}
                ] = Floki.find(html, ".footer a.button")
       end
