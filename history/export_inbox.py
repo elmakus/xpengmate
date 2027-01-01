@@ -146,7 +146,16 @@ def claim_batch(batch):
             return
         yield not (batch/".done").exists()
 
+def failed_batches(root):
+    return sum(1 for path in root.glob("batch-*/.failed") if not (path.parent/".done").exists())
+
+def mark_failed(batch):
+    with (batch/".failed").open("ab") as out:
+        os.fsync(out.fileno())
+    fsync_dir(batch)
+
 def mark_done(batch):
     with (batch/".done").open("wb") as out:
         os.fsync(out.fileno())
+    (batch/".failed").unlink(missing_ok=True)
     fsync_dir(batch)
