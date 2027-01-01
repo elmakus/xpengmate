@@ -380,8 +380,8 @@ class Importer:
         capacity panels stayed empty. The export only gives a 1 Hz aggregate, so
         one sample at the end of the session is enough to describe it.
         """
-        if charge.energy_dc_kwh is None or charge.range_end is None:
-            _LOGGER.info("Leaving summary without a sample: required pack energy or range unavailable")
+        if charge.energy_dc_kwh is None or not charge.power_samples:
+            _LOGGER.info("Leaving summary without a sample: required pack energy or port power unavailable")
             return
         is_dc = charge.peak_power_kw >= 20.0
         columns="date battery_level usable_battery_level charge_energy_added charger_power charger_phases fast_charger_present ideal_battery_range_km rated_battery_range_km charging_process_id".split()
