@@ -723,9 +723,9 @@ def _snapshot_tokens(kind, rows):
     return tokens
 
 
-def _revise_owned(store, kind, before, after):
+def _revise_owned(store, kind, before, after, *, without_new_curve=None):
     when, old, digest = before
-    if after[0] != when or after[2] != digest:
+    if after[0] != when or (after[2] != digest and without_new_curve != digest):
         raise ValueError(f"{kind}: changed identity or detail needs review")
     changes = {key: after[1][key] for key in old if old[key] != after[1][key]}
     if any(changes[k] is None and old[k] is not None for k in changes):
@@ -769,13 +769,19 @@ def apply_snapshot(store, source, trips, sessions, positions, tyres, intervals):
                 PRIMARY KEY (car_id,source))""")
             prev = store.conn.execute("SELECT manifest FROM xpengmate_snapshot WHERE car_id=%s AND source=%s FOR UPDATE",
                                       (store.car_id, source)).fetchone()
+            # Previously missing raw evidence can arrive later. Compare the same
+            # source/session token with *only* its new curve omitted; a changed prior
+            # curve, identity, or other guarded field still fails closed.
+            without_curve = _snapshot_tokens("sessions", [dict(row, curve=None) for row in sessions
+                if row.get("curve") is not None]) if prev else {}
             for kind, prior in (prev[0] if prev else {}).items():
                 current = manifest[kind]
                 if prior.keys() - current.keys():
                     raise ValueError(f"{kind}: snapshot coverage contracted")
                 for key, old in prior.items():
                     if old != current[key]:
-                        _revise_owned(store, kind, old, current[key])
+                        prior_curve_token = without_curve[key][2] if kind == "sessions" and key in without_curve else None
+                        _revise_owned(store, kind, old, current[key], without_new_curve=prior_curve_token)
 
             store.insert_drives(trips, store.untracked_drives())
             windows = store.conn.execute("SELECT start_date,end_date,id FROM drives WHERE car_id=%s AND end_date IS NOT NULL",
@@ -783,7 +789,8 @@ def apply_snapshot(store, source, trips, sessions, positions, tyres, intervals):
             store.insert_positions(positions, windows, store.untracked_position_dates())
             times = store.conn.execute("SELECT date,id FROM positions WHERE car_id=%s AND latitude IS NOT NULL AND longitude IS NOT NULL ORDER BY date,id",
                                        (store.car_id,)).fetchall()
-            store.insert_charging_processes(sessions, times, store.untracked_charge_windows(),curve_source=source)
+            created = {pk for _, pk in store.insert_charging_processes(sessions, times,
+                store.untracked_charge_windows(), curve_source=source)}
             # Source revisions may supply a curve for an already owned session.
             # Reapply only a matching tracked target, never a coincident live row.
             for session in sessions:
@@ -792,7 +799,7 @@ def apply_snapshot(store, source, trips, sessions, positions, tyres, intervals):
                 start=naive_utc(session["started_at"])
                 row=store.conn.execute("SELECT target_id FROM xpengmate_import WHERE kind='charging_process' AND source_key=%s",
                     (store.scope+store.vin+":"+start.isoformat(),)).fetchone()
-                if row:
+                if row and row[0] not in created:
                     store.insert_charge_samples([(session,row[0])],source=source)
             store.import_tyre_pressures(tyres)
             store.insert_states(intervals)
