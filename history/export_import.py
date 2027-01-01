@@ -39,6 +39,8 @@ from decimal import Decimal
 
 import psycopg
 
+from location_evidence import session_positions
+
 import export_enrich
 from export_parser import Charge, ExportData, MergedExport, Drive, parse_for_import, parse_zip, validate_destinations
 from import_history import Store, naive_utc
@@ -46,7 +48,6 @@ from import_history import Store, naive_utc
 _LOGGER = logging.getLogger("xpengmate.export_import")
 
 from export_parser import MAX_STEP_SECONDS, DRIVE_SPEED_FLOOR_KMH, CHARGE_POWER_FLOOR_KW
-POSITION_LINK_TOLERANCE_HOURS = 6
 MIN_STATE_SECONDS = 60
 
 
@@ -331,31 +332,11 @@ class Importer:
         for event in charges:
             self._reconcile(event, samples, drive=False)
 
-    def _nearest_position(self, start_epoch: int) -> int | None:
-        with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id FROM positions
-                WHERE car_id = %s
-                  AND date BETWEEN to_timestamp(%s) - interval '%s hours'
-                               AND to_timestamp(%s) + interval '%s hours'
-                ORDER BY abs(extract(epoch FROM date) - %s)
-                LIMIT 1
-                """,
-                (
-                    self.store.car_id,
-                    start_epoch,
-                    POSITION_LINK_TOLERANCE_HOURS,
-                    start_epoch,
-                    POSITION_LINK_TOLERANCE_HOURS,
-                    start_epoch,
-                ),
-            )
-            row = cur.fetchone()
-            return int(row[0]) if row else None
-
     def _insert_charge(self, charge: Charge, *, replace_id=None) -> None:
-        position_id = self._nearest_position(charge.start)
+        bounds = tuple(dt.datetime.fromtimestamp(t, dt.timezone.utc).replace(tzinfo=None)
+                       for t in (charge.start,charge.end))
+        fixes = session_positions(self.conn,self.store.car_id,*bounds)
+        position_id = fixes[0] if fixes else None
         with self.conn.cursor() as cur:
             columns="start_date end_date charge_energy_added charge_energy_used start_battery_level end_battery_level duration_min outside_temp_avg car_id position_id address_id start_ideal_range_km end_ideal_range_km start_rated_range_km end_rated_range_km geofence_id cost".split()
             values=(
@@ -437,8 +418,22 @@ class Importer:
                     proposed.append(("asleep", end, next_start))
         for state, start, end in proposed:
             # Export spans abut each other; a shared boundary is not overlap.
-            if any(start < existing_end and end > existing_start for _id, existing_start, existing_end in existing):
-                self.skipped_states += 1
+            overlaps=[row for row in existing if start<row[2] and end>row[1]]
+            if overlaps:
+                self.skipped_states+=1
+                if len(overlaps)==1:
+                    ident,a,b=overlaps[0]
+                    key="state:"+str(ident)
+                    old=self.prior.get(key)
+                    if old and (a,b)!=(start,end):
+                        current=self._state_proof(ident)
+                        cov=old["coverage"]
+                        if not (current==old["row"] and start<=a<b<=end and
+                                (start==a or a==cov[0]) and (end==b or b==cov[1])):
+                            raise GroupHeld("unproved_state_revision")
+                        self.conn.execute("""UPDATE states SET start_date=to_timestamp(%s) AT TIME ZONE 'UTC',
+                             end_date=to_timestamp(%s) AT TIME ZONE 'UTC' WHERE car_id=%s AND id=%s AND state=%s""",
+                             (start,end,self.store.car_id,ident,state))
                 continue
             with self.conn.cursor() as cur:
                 cur.execute(
@@ -454,10 +449,16 @@ class Importer:
                     ),
                 )
                 state_id = int(cur.fetchone()[0])
-                self.store.remember("export-state", f"export-state:{state}:{start}", state_id)
+                self.store.remember("export-state", self.store.vin+":"+str(state_id),state_id)
+                self.owned.add("state:"+str(state_id))
             self.store.checkpoint()
             existing.append((state_id, start, end))
             self.added_states += 1
+
+    def _state_proof(self,ident):
+        row=self.conn.execute("SELECT to_jsonb(s) FROM states s WHERE s.car_id=%s AND s.id=%s FOR UPDATE",
+                              (self.store.car_id,ident)).fetchone()
+        return digest(row) if row else None
 
     # -- tyres + enrichment -----------------------------------
 
@@ -509,8 +510,23 @@ class Importer:
         self.store.checkpoint()
 
     def enrich_from(self, paths: list[str]) -> None:
-        for path in paths:
-            self.enriched += export_enrich.enrich(self.store, path)
+        self.enriched += export_enrich.enrich(self.store, paths)
+
+    def backfill_links(self, drive, row):
+        """Only this canonical session, no car-wide edits and no address lookup."""
+        ident,lo,hi,*_=row
+        params={"drive_id":ident} if drive else {"charge_id":ident}
+        fixes=session_positions(self.conn,self.store.car_id,lo,hi,**params)
+        if not fixes:
+            return
+        if drive:
+            self.conn.execute("""UPDATE drives SET start_position_id=coalesce(start_position_id,%s),
+                end_position_id=coalesce(end_position_id,%s)
+                WHERE id=%s AND car_id=%s AND (start_position_id IS NULL OR end_position_id IS NULL)""",
+                (*fixes,ident,self.store.car_id))
+        else:
+            self.conn.execute("UPDATE charging_processes SET position_id=%s WHERE id=%s AND car_id=%s AND position_id IS NULL",
+                              (fixes[0],ident,self.store.car_id))
 
     # -- finish -----------------------------------------------
 
@@ -641,11 +657,15 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                                 found=imp._overlap_rows(drive,lo,hi)
                                 if len(found)!=1 or found[0][1]>lo or found[0][2] is None or found[0][2]<hi:
                                     raise GroupHeld("unverified_session_link")
+                                imp.backfill_links(drive,found[0])
                                 rid=found[0][0]
                                 fingerprint=ownership(locked,imp.store.car_id,drive,rid)
                                 key=("drive:" if drive else "charge:")+str(rid)
                                 if fingerprint and (key in imp.owned or key in imp.prior):
                                     targets[key]={"row":fingerprint,"event":digest(asdict(e)),"coverage":group_coverage}
+                        for key in imp.prior.keys() | imp.owned:
+                            if key.startswith("state:"):
+                                targets[key]={"row":imp._state_proof(int(key[6:])),"coverage":group_coverage}
                         if any(file_sha256(i["path"])!=i["sha"] for i in group):
                             raise GroupHeld("source_changed")
                         constituent_shas=sorted(i["sha"] for i in group)

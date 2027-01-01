@@ -2,7 +2,7 @@
 import json
 import re
 
-STAGES = ("vehicle","coverage","rows","enrichment","links")
+STAGES = ("vehicle","coverage","rows","enrichment","scoped_backfill","links")
 class GroupHeld(ValueError):
     pass
 
