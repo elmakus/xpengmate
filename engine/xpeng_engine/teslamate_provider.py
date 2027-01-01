@@ -512,6 +512,10 @@ class TeslaMateProvider:
         if found is None:
             return _not_found()
         snapshot, state = found
+        if state != "online":
+            # Return the ordinary offline vehicle envelope, not current-looking
+            # drive/charge frames built from the last cached measurements.
+            return web.json_response({"response": build_vehicle(snapshot, state=state, ids=self._cars[snapshot.vin].ids)})
         energy, range_added = self._session_values(snapshot)
         vehicle = build_vehicle_data(
             snapshot,
