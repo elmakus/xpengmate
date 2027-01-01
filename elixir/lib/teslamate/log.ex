@@ -513,9 +513,11 @@ defmodule TeslaMate.Log do
           end_battery_level: last_value(c.battery_level) |> over(:w),
           outside_temp_avg: avg(c.outside_temp) |> over(:w),
           charge_energy_added:
-            coalesce(
-              nullif(last_value(c.charge_energy_added) |> over(:w), 0),
-              max(c.charge_energy_added) |> over(:w)
+            fragment(
+              "CASE WHEN ? = 0 THEN ? ELSE ? END",
+              last_value(c.charge_energy_added) |> over(:w),
+              max(c.charge_energy_added) |> over(:w),
+              last_value(c.charge_energy_added) |> over(:w)
             ) -
               (first_value(c.charge_energy_added) |> over(:w)),
           duration_min:
