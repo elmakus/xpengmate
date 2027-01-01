@@ -181,18 +181,9 @@
     "teslamate/cars/$car/battery_level": ["64"],
     "teslamate/cars/$car/display_name": ["blue"],
     "teslamate/cars/$car/est_battery_range_km": ["268.07"],
-    "teslamate/cars/$car/geofence": [""],
     "teslamate/cars/$car/healthy": ["", "true"],
     "teslamate/cars/$car/ideal_battery_range_km": ["315.06"],
     "teslamate/cars/$car/inside_temp": ["20.1"],
-    "teslamate/cars/$car/latitude": ["37.889544"],
-    "teslamate/cars/$car/location": [
-      {
-        "latitude": 37.889544,
-        "longitude": 41.128817
-      }
-    ],
-    "teslamate/cars/$car/longitude": ["41.128817"],
     "teslamate/cars/$car/model": ["3"],
     "teslamate/cars/$car/odometer": ["91887.73"],
     "teslamate/cars/$car/outside_temp": ["16.5"],

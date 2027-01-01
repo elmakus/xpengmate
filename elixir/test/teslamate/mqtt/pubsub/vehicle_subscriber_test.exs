@@ -54,7 +54,7 @@ defmodule TeslaMate.Mqtt.PubSub.VehicleSubscriberTest do
        |> Keyword.merge(extra_opts)}
     )
 
-    for key <- ~w(latitude longitude location) do
+    for key <- ~w(latitude longitude location geofence) do
       topic = Enum.join(Enum.reject(["teslamate", namespace, "cars", car_id, key], &is_nil/1), "/")
       assert_receive {MqttPublisherMock, {:publish, ^topic, "", [retain: true, qos: 1]}}
     end

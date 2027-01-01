@@ -44,11 +44,11 @@
         "is_climate_on": null,
         "is_preconditioning": null,
         "is_user_present": null,
-        "latitude": "37.889544",
+        "latitude": null,
         "locked": null,
-        "longitude": "41.128817",
+        "longitude": null,
         "model": "3",
-        "observed_nil": ["geofence"],
+        "observed_nil": [],
         "odometer": 12999.12,
         "outside_temp": "16.5",
         "passenger_front_door_open": null,
@@ -340,19 +340,15 @@
     "teslamate/cars/$car/is_climate_on": ["false"],
     "teslamate/cars/$car/is_preconditioning": [""],
     "teslamate/cars/$car/is_user_present": ["false"],
-    "teslamate/cars/$car/latitude": ["37.889544", "52.514521"],
+    "teslamate/cars/$car/latitude": ["52.514521"],
     "teslamate/cars/$car/location": [
-      {
-        "latitude": 37.889544,
-        "longitude": 41.128817
-      },
       {
         "latitude": 52.514521,
         "longitude": 13.350144
       }
     ],
     "teslamate/cars/$car/locked": ["true"],
-    "teslamate/cars/$car/longitude": ["41.128817", "13.350144"],
+    "teslamate/cars/$car/longitude": ["13.350144"],
     "teslamate/cars/$car/model": ["3"],
     "teslamate/cars/$car/odometer": ["12999.12", "16093.44"],
     "teslamate/cars/$car/outside_temp": ["16.5", "12.5"],

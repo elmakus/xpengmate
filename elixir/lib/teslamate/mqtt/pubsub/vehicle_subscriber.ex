@@ -44,11 +44,11 @@ defmodule TeslaMate.Mqtt.PubSub.VehicleSubscriber do
 
   @do_not_retain ~w(healthy)a
 
-  # Clears previously retained messages for topics that should not be retained
+  # Clear old location and its derived geofence until a fresh fix arrives.
   # This ensures backward compatibility by cleaning up stale retained messages
   # from installations before PR #4817: https://github.com/teslamate-org/teslamate/pull/4817
   defp clear_retained(car_id, namespace, publisher) do
-    Enum.each(@do_not_retain ++ [:latitude, :longitude, :location], fn key ->
+    Enum.each(@do_not_retain ++ [:latitude, :longitude, :location, :geofence], fn key ->
       topic =
         ["teslamate", namespace, "cars", car_id, key]
         |> Enum.reject(&is_nil(&1))

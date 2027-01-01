@@ -4,11 +4,11 @@ defmodule TeslaMate.CharacterizationTest do
   alias TeslaMate.Characterization
 
   test "startup requires the exact ordered retained cleanup, no extra or missing publishes" do
-    expected = for key <- ~w(healthy latitude longitude location),
+    expected = for key <- ~w(healthy latitude longitude location geofence),
       do: {"teslamate/cars/9/#{key}", "", [retain: true, qos: 1]}
     assert Characterization.assert_startup_car_topics!(expected, 9)
     wrong = List.replace_at(expected, 1, {"teslamate/cars/9/latitude", "0", [retain: true, qos: 1]})
-    for bad <- [tl(expected), expected ++ [List.last(expected)], Enum.reverse(expected), wrong] do
+    for bad <- [tl(expected), Enum.drop(expected, -1), expected ++ [List.last(expected)], Enum.reverse(expected), wrong] do
       assert_raise ExUnit.AssertionError, fn -> Characterization.assert_startup_car_topics!(bad, 9) end
     end
   end
