@@ -90,6 +90,16 @@ class ReceiptTests(unittest.TestCase):
                 self.assertEqual(c.execute("""SELECT count(*), max(extract(epoch from (end_date-start_date)))
                     FROM drives d JOIN cars c ON c.id=d.car_id WHERE vin=%s""",(vin,)).fetchone(),(1,80))
 
+    def test_missing_or_different_motion_evidence_never_bridges_silence(self):
+        from export_receipts import overlapping_groups
+        def groups(right_start, left, right):
+            files=[dict(sha="a",lo=0,hi=40,moving_edges=[100,left]),
+                   dict(sha="b",lo=right_start,hi=right_start+40,moving_edges=[right,101])]
+            return [len(component) for component in overlapping_groups(files)]
+        self.assertEqual(groups(41,100,100), [2])
+        for t,lo,hi in ((41,None,100),(41,100,None),(41,100,101),(520,100,100)):
+            self.assertEqual(groups(t,lo,hi), [1,1])
+
     def test_legacy_receipt_returns_terminal_reason_and_does_not_claim_retry(self):
         self.assertTrue(import_exports(self.dsn,self.vin,80,[self.p])["ok"])
         with psycopg.connect(self.dsn) as c:
