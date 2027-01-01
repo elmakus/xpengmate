@@ -88,7 +88,7 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
   def observe_poll(%__MODULE__{} = model, %Vehicle{} = vehicle) do
     %__MODULE__{model | base: vehicle, polled?: true}
     |> observe_response(vehicle)
-    |> observe_all(drive_values(vehicle.drive_state), get(vehicle.drive_state, :timestamp))
+    |> observe_drive(vehicle.drive_state)
     |> observe_sub_state(:battery_level, vehicle.charge_state)
     |> observe_odometer(
       get(vehicle.vehicle_state, :odometer),
@@ -101,6 +101,7 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
     time = DateTime.to_unix(frame.time, :millisecond)
 
     fields = [
+      gps_as_of: nil,
       latitude: frame.est_lat,
       longitude: frame.est_lng,
       heading: frame.est_heading,
@@ -154,6 +155,21 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
       {terrain, fields} -> Map.put(fields, :elevation, terrain)
     end
   end
+
+  defp observe_drive(model, %Drive{gps_as_of: seconds, timestamp: ms} = drive)
+       when is_integer(seconds) and is_integer(ms) do
+    {point, measurements} =
+      Enum.split_with(drive_values(drive), fn {field, _} -> field in [:latitude, :longitude] end)
+
+    model
+    |> observe_all(measurements, ms)
+    |> observe_all([{:gps_as_of, seconds} | point], seconds * 1000)
+  end
+
+  defp observe_drive(model, nil), do: model
+
+  defp observe_drive(model, drive),
+    do: observe_all(model, [{:gps_as_of, nil} | drive_values(drive)], get(drive, :timestamp))
 
   defp observe_all(model, fields, timestamp) do
     Enum.reduce(fields, model, fn {field, value}, model ->

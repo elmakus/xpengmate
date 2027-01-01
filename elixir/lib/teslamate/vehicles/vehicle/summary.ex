@@ -12,6 +12,7 @@ defmodule TeslaMate.Vehicles.Vehicle.Summary do
           state: atom() | nil,
           since: DateTime.t() | nil,
           healthy: boolean() | nil,
+          gps_as_of: integer() | nil,
           latitude: float() | nil,
           longitude: float() | nil,
           heading: float() | nil,
@@ -86,7 +87,7 @@ defmodule TeslaMate.Vehicles.Vehicle.Summary do
         }
 
   defstruct ~w(
-    car display_name state since healthy latitude longitude heading battery_level charging_state usable_battery_level
+    car display_name state since healthy gps_as_of latitude longitude heading battery_level charging_state usable_battery_level
     ideal_battery_range_km est_battery_range_km rated_battery_range_km charge_energy_added
     speed outside_temp inside_temp is_climate_on is_preconditioning locked sentry_mode
     plugged_in scheduled_charging_start_time charge_limit_soc charger_power windows_open
@@ -107,7 +108,7 @@ defmodule TeslaMate.Vehicles.Vehicle.Summary do
 
   # Not observations of the car: the state machine's view and the stored car.
   @car_fields ~w(car state since healthy model trim_badging exterior_color wheel_type
-                 spoiler_type observed_nil)a
+                 spoiler_type gps_as_of observed_nil)a
 
   def into(nil, %{state: :start, healthy?: healthy?, car: car}) do
     %__MODULE__{
@@ -153,7 +154,11 @@ defmodule TeslaMate.Vehicles.Vehicle.Summary do
       }
       |> put_shown(shown)
 
-    %__MODULE__{summary | observed_nil: observed_nil(summary, shown, polled?)}
+    %__MODULE__{
+      summary
+      | observed_nil: observed_nil(summary, shown, polled?),
+        gps_as_of: shown[:gps_as_of]
+    }
   end
 
   # A nil is an observation once its source reported it since the start: a

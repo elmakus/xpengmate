@@ -2,15 +2,17 @@
 <gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="1.1" creator="TeslaMate" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">
     <trk>
         <name><%= DateTime.to_iso8601(@drive.start_date) %></name>
+        <%= for segment <- track_segments(@drive.positions) do %>
         <trkseg>
-            <%= for position <- @drive.positions do %>
+            <%= for position <- segment do %>
             <trkpt lat="<%= position.latitude %>" lon="<%= position.longitude %>">
                 <%= if not is_nil(position.elevation) do %>
                 <ele><%= position.elevation %></ele>
                 <% end %>
-                <time><%= DateTime.to_iso8601(position.date) %></time>
+                <time><%= DateTime.to_iso8601(position.gps_as_of || position.date) %></time>
             </trkpt>
             <% end %>
         </trkseg>
+        <% end %>
     </trk>
 </gpx>

@@ -35,3 +35,27 @@ class OptionalFieldTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["drive_state"]["speed"],19)
             self.assertNotIn("charger_voltage",result["charge_state"])
             self.assertEqual(result["charge_state"]["battery_level"],71)
+
+
+class OrderedRelayTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stream_time_order_and_rest_fix_order_are_independent(self):
+        from types import SimpleNamespace
+        import json, time
+        import aiohttp
+        from xpeng_engine.proxy import ProviderProxy
+        from unittest.mock import AsyncMock
+        proxy=ProviderProxy(upstream_url="http://example.invalid",upstream_token="",local_token="",port=0)
+        async def messages():
+            for stamp in (1000000,900000,int(time.time()*1000)+9999999,1001000):
+                msg={"msg_type":"data:update","tag":"t","value":f"{stamp},8"}
+                yield SimpleNamespace(type=aiohttp.WSMsgType.TEXT,data=json.dumps(msg))
+        client=AsyncMock()
+        await proxy._pump_upstream(messages(),client,{"t":["speed"]})
+        self.assertEqual([c.args[0]["value"] for c in client.send_json.await_args_list],["1000000,8","1001000,8"])
+        def body(t,f):
+            return json.dumps({"drive_state":{"timestamp":t*1000,"gps_as_of":f,"latitude":0,"longitude":0,"speed":28}}).encode()
+        for t,f,seen in [(1000,1000,0),(1100,999,None),(1101,1101,0)]:
+            d=json.loads(await proxy._enrich_vehicle_data(body(t,f),"car"))["drive_state"]
+            self.assertEqual((d["latitude"],d["speed"]),(seen,28))
+        future=int(time.time())+999999
+        with self.assertRaises(ValueError): await proxy._enrich_vehicle_data(body(future,future),"car")
