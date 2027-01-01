@@ -754,7 +754,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "WITH fixes AS (\n  SELECT id, fix_time, latitude, longitude FROM (\n    SELECT id, car_id, COALESCE(gps_as_of,date) AS fix_time, latitude, longitude FROM positions\n  ) p WHERE car_id = $car_id AND $__timeFilter(fix_time)\n    AND latitude IS NOT NULL AND longitude IS NOT NULL\n), sampled AS (\n  SELECT DISTINCT ON (date_trunc('minute',fix_time)) fix_time, latitude, longitude FROM fixes\n  ORDER BY date_trunc('minute',fix_time), fix_time, id\n)\nSELECT fix_time AS time, latitude, longitude FROM sampled\nUNION\n(SELECT fix_time AS time, latitude, longitude FROM fixes ORDER BY fix_time DESC,id DESC LIMIT 1)\nORDER BY time",
+          "rawSql": "WITH fixes AS (\n  SELECT id, fix_time, latitude, longitude FROM (\n    SELECT id, car_id, date, gps_as_of, COALESCE(gps_as_of,date) AS fix_time, latitude, longitude FROM positions\n  ) p WHERE car_id = $car_id AND ((gps_as_of IS NULL AND $__timeFilter(date)) OR (gps_as_of IS NOT NULL AND $__timeFilter(gps_as_of)))\n    AND latitude IS NOT NULL AND longitude IS NOT NULL\n), sampled AS (\n  SELECT DISTINCT ON (date_trunc('minute',fix_time)) fix_time, latitude, longitude FROM fixes\n  ORDER BY date_trunc('minute',fix_time), fix_time, id\n)\nSELECT fix_time AS time, latitude, longitude FROM sampled\nUNION\n(SELECT fix_time AS time, latitude, longitude FROM fixes ORDER BY fix_time DESC,id DESC LIMIT 1)\nORDER BY time",
           "refId": "Positions"
         },
         {
