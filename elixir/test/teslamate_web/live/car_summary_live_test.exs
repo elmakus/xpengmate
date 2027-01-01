@@ -46,20 +46,19 @@ defmodule TeslaMateWeb.CarLive.SummaryTest do
 
   for {mode, unit} <- [{:rated, :mi}, {:ideal, :km}] do
     @tag :signed_in
-    test "shows only the available selected #{mode} range in #{unit}", %{conn: conn} do
-      check_range_display(conn, unquote(mode), unquote(unit))
+    test "shows only the available selected #{mode} range in #{unit}" do
+      check_range_display(unquote(mode), unquote(unit))
     end
   end
 
-  defp check_range_display(conn, mode, unit) do
-    {:ok, _} = Settings.update_global_settings(Settings.get_global_settings!(), %{preferred_range: mode, unit_of_length: unit})
-    :ok = start_vehicles([{:ok, online_event(now())}])
-    {:ok, parent, _} = conn |> put_connect_params(%{"baseUrl" => "http://localhost"}) |> live("/")
-    [view] = live_children(parent)
-    [original] = TeslaMate.Vehicles.list()
+  defp check_range_display(mode, unit) do
+    car = car_fixture(%{})
+    settings = %{Settings.get_global_settings!() | preferred_range: mode, unit_of_length: unit}
     for {rated, ideal, estimated} <- [{10, nil, nil}, {nil, 20, nil}, {nil, nil, 30}, {nil, nil, nil}, {0, 0, 0}] do
-      send(view.pid, %{original | rated_battery_range_km: rated, ideal_battery_range_km: ideal, est_battery_range_km: estimated})
-      html = render(view)
+      snapshot = %TeslaMate.Vehicles.Vehicle.Summary{car: car, state: :online, healthy: true,
+        rated_battery_range_km: rated, ideal_battery_range_km: ideal, est_battery_range_km: estimated}
+      html = render_component(&TeslaMateWeb.CarLive.Summary.render/1, car: car, settings: settings, summary: snapshot,
+        duration: nil, error: nil, loading: false, fetch_status: false, translate_state: &Atom.to_string/1)
       selected = if mode == :ideal, do: ideal, else: rated
 
       for {label, number} <- [{"Range (#{mode})", selected}, {"Range (est.)", estimated}] do

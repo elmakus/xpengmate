@@ -285,7 +285,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n\tCOALESCE(sum(cp.cost),0)\nFROM\n\tcharging_processes cp\nLEFT JOIN \n\taddresses addr ON addr.id = address_id\nLEFT JOIN\n  geofences geo ON geo.id = geofence_id\nJOIN\n  charges char ON char.charging_process_id = cp.id AND char.date = end_date\t\nWHERE\n  $__timeFilter(end_date)\n  AND (addr.name ILIKE '%supercharger%' OR geo.name ILIKE '%supercharger%' OR char.fast_charger_brand = 'Tesla')\n\tAND char.fast_charger_present IS TRUE AND COALESCE(char.charger_phases,0) = 0\n\tAND char.fast_charger_type != 'ACSingleWireCAN'\n\tAND cp.cost IS NOT NULL\n\tAND duration_min >= $min_duration\n\tAND cp.car_id = $car_id\n\tAND ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence));",
+          "rawSql": "SELECT\n\tsum(cp.cost)\nFROM\n\tcharging_processes cp\nLEFT JOIN \n\taddresses addr ON addr.id = address_id\nLEFT JOIN\n  geofences geo ON geo.id = geofence_id\nJOIN\n  charges char ON char.charging_process_id = cp.id AND char.date = end_date\t\nWHERE\n  $__timeFilter(end_date)\n  AND (addr.name ILIKE '%supercharger%' OR geo.name ILIKE '%supercharger%' OR char.fast_charger_brand = 'Tesla')\n\tAND char.fast_charger_present IS TRUE AND COALESCE(char.charger_phases,0) = 0\n\tAND char.fast_charger_type != 'ACSingleWireCAN'\n\tAND cp.cost IS NOT NULL\n\tAND duration_min >= $min_duration\n\tAND cp.car_id = $car_id\n\tAND ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence));",
           "refId": "A",
           "sql": {
             "columns": [
@@ -451,7 +451,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "-- Query shared between Charging Stats, Efficiency, Statistics & Trip Dashboards (with minor changes) - ensure to modify in all places when necessary\n\nwith drives_start_event as (\n\n    select\n        'drive_start' as event, start_date as date, start_${preferred_range}_range_km as range, start_km as odometer, car_id, distance is null as is_incomplete\n    from drives\n    where car_id = $car_id and $__timeFilter(start_date) and 48 <= ((${__to:date:seconds} - ${__from:date:seconds})::numeric / 3600)\n\n),\n\ndrives_end_event as (\n\n    select\n        'drive_end' as event, case when end_date is null then start_date + interval '1 second' else end_date end as date, end_${preferred_range}_range_km as range, end_km as odometer, car_id, distance is null as is_incomplete\n    from drives\n    where car_id = $car_id and $__timeFilter(start_date) and 48 <= ((${__to:date:seconds} - ${__from:date:seconds})::numeric / 3600)\n\n),\n\ncharging_processes_start_event as (\n\n    select\n        'charging_process_start' as event, start_date as date, start_${preferred_range}_range_km as range, p.odometer, cp.car_id, end_date is null as is_incomplete\n    from charging_processes cp\n        inner join positions p on cp.position_id = p.id\n    where cp.car_id = $car_id and $__timeFilter(end_date) and 48 <= ((${__to:date:seconds} - ${__from:date:seconds})::numeric / 3600)\n\n),\n\ncharging_processes_end_event as (\n\n    select\n        'charging_process_end' as event, case when end_date is null then start_date + interval '1 second' else end_date end as date, end_${preferred_range}_range_km as range, p.odometer, cp.car_id, end_date is null as is_incomplete\n    from charging_processes cp\n        inner join positions p on cp.position_id = p.id\n    where cp.car_id = $car_id and $__timeFilter(end_date) and 48 <= ((${__to:date:seconds} - ${__from:date:seconds})::numeric / 3600)\n\n),\n\npositions as (\n\n    select\n        case\n            when drive_id is not null and lead(drive_id) over w is not null then 'drive_start'\n            else 'something'\n        end as event,\n        date, ${preferred_range}_battery_range_km as range, p.odometer, p.car_id, false as is_incomplete\n    from positions p\n    where ideal_battery_range_km is not null and car_id = $car_id and 48 > ((${__to:date:seconds} - ${__from:date:seconds})::numeric / 3600)\n    and (drive_id in (select id from drives where $__timeFilter(start_date)) or drive_id is null and $__timeFilter(date))\n    window w as (order by date)\n\n),\n\ncombined as (\n\n    select * from drives_start_event\n    union all\n    select * from drives_end_event\n    union all\n    select * from charging_processes_start_event\n    union all\n    select * from charging_processes_end_event\n    union all\n    select * from positions\n\n),\n\nfinal as (\n\n    select\n        car_id,\n        case when is_incomplete then 0 else lead(odometer) over w - odometer end as distance,\n        case when is_incomplete then 0 else case when event != 'drive_start' then greatest(range - lead(range) over w, 0) else range - lead(range) over w end end as range_loss\n    from combined\n    window w as (order by date asc)\n\n),\n\nderived as (\n\n  select\n    convert_km(sum(distance)::numeric, '$length_unit') as distance,\n    sum(range_loss) * c.efficiency as consumption\n  from final\n    inner join cars c on car_id = c.id\n  group by c.efficiency\n\n),\n\ncharges as (\n\n  SELECT\n    sum(cost) / sum(charge_energy_added) as cost_per_kwh\n  FROM charging_processes cp\n  where cp.car_id = $car_id and $__timeFilter(end_date)\n    and ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence))\n\n)\n\nselect\n  consumption / distance * 100 * cost_per_kwh as cost_mileage\nfrom derived cross join charges",
+          "rawSql": "-- Query shared between Charging Stats, Efficiency, Statistics & Trip Dashboards (with minor changes) - ensure to modify in all places when necessary\n\nwith drives_start_event as (\n\n    select\n        'drive_start' as event, start_date as date, start_${preferred_range}_range_km as range, start_km as odometer, car_id, distance is null as is_incomplete, 3 as event_rank, id as source_id, distance as recorded_distance\n    from drives\n    where car_id = $car_id and $__timeFilter(start_date) and 48 <= ((${__to:date:seconds} - ${__from:date:seconds})::numeric / 3600)\n\n),\n\ndrives_end_event as (\n\n    select\n        'drive_end' as event, case when end_date is null then start_date + interval '1 second' else end_date end as date, end_${preferred_range}_range_km as range, end_km as odometer, car_id, distance is null as is_incomplete, 1 as event_rank, id as source_id, NULL::numeric as recorded_distance\n    from drives\n    where car_id = $car_id and $__timeFilter(start_date) and 48 <= ((${__to:date:seconds} - ${__from:date:seconds})::numeric / 3600)\n\n),\n\ncharging_processes_start_event as (\n\n    select\n        'charging_process_start' as event, start_date as date, start_${preferred_range}_range_km as range, p.odometer, cp.car_id, end_date is null as is_incomplete, 4 as event_rank, cp.id as source_id, NULL::numeric as recorded_distance\n    from charging_processes cp\n        left join positions p on cp.position_id = p.id and p.car_id = cp.car_id\n    where cp.car_id = $car_id and $__timeFilter(end_date) and 48 <= ((${__to:date:seconds} - ${__from:date:seconds})::numeric / 3600)\n\n),\n\ncharging_processes_end_event as (\n\n    select\n        'charging_process_end' as event, case when end_date is null then start_date + interval '1 second' else end_date end as date, end_${preferred_range}_range_km as range, p.odometer, cp.car_id, end_date is null as is_incomplete, 0 as event_rank, cp.id as source_id, NULL::numeric as recorded_distance\n    from charging_processes cp\n        left join positions p on cp.position_id = p.id and p.car_id = cp.car_id\n    where cp.car_id = $car_id and $__timeFilter(end_date) and 48 <= ((${__to:date:seconds} - ${__from:date:seconds})::numeric / 3600)\n\n),\n\npositions as (\n\n    select\n        case\n            when drive_id is not null and lead(drive_id) over w = drive_id then 'drive_start'\n            else 'something'\n        end as event,\n        date, ${preferred_range}_battery_range_km as range, p.odometer, p.car_id, false as is_incomplete, 2 as event_rank, p.id as source_id, NULL::numeric as recorded_distance\n    from positions p\n    where p.car_id = $car_id and 48 > ((${__to:date:seconds} - ${__from:date:seconds})::numeric / 3600)\n    and (drive_id in (select id from drives where car_id = $car_id and $__timeFilter(start_date)) or drive_id is null and $__timeFilter(date))\n    window w as (partition by p.car_id order by p.date, p.id)\n\n),\n\ncombined as (\n\n    select * from drives_start_event\n    union all\n    select * from drives_end_event\n    union all\n    select * from charging_processes_start_event\n    union all\n    select * from charging_processes_end_event\n    union all\n    select * from positions\n\n),\n\nverified_steps AS (\n    -- Legacy columns alone do not attest a fixed range and its independent energy factor.\n    SELECT NULL::int AS car_id, NULL::int AS event_rank, NULL::bigint AS source_id,\n           NULL::numeric AS fixed_km, NULL::numeric AS kwh_per_km WHERE FALSE\n),\naudited AS (\n    SELECT e.*, v.fixed_km, v.kwh_per_km\n    FROM combined e LEFT JOIN verified_steps v USING (car_id, event_rank, source_id)\n),\nfinal as (\n\n    select\n        car_id,\n        case when not is_incomplete and event = 'drive_start' then coalesce(recorded_distance, lead(odometer) over w - odometer) end as distance,\n        case when not is_incomplete and fixed_km >= 0 and lead(fixed_km) over w >= 0\n            and kwh_per_km > 0 and kwh_per_km < 'Infinity'::numeric and kwh_per_km = lead(kwh_per_km) over w then\n              (case when event != 'drive_start' then greatest(fixed_km - lead(fixed_km) over w, 0)\n                    else fixed_km - lead(fixed_km) over w end) * kwh_per_km end as observed_kwh\n    from audited\n    window w as (partition by car_id order by date, event_rank, source_id)\n\n),\n\nderived as (\n\n  select\n    convert_km(sum(distance) FILTER (WHERE observed_kwh IS NOT NULL)::numeric, '$length_unit') as distance,\n    sum(observed_kwh) as consumption\n  from final\n\n\n),\n\ncharges as (\n\n  SELECT\n    sum(cost) FILTER (WHERE cost IS NOT NULL AND charge_energy_used > 0) / NULLIF(sum(charge_energy_used) FILTER (WHERE cost IS NOT NULL AND charge_energy_used > 0), 0) as cost_per_kwh\n  FROM charging_processes cp\n  where cp.car_id = $car_id and $__timeFilter(end_date)\n    and ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence))\n\n)\n\nselect\n  consumption / nullif(distance, 0) * 100 * cost_per_kwh as cost_mileage\nfrom derived cross join charges",
           "refId": "A",
           "sql": {
             "columns": [
@@ -533,7 +533,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT \n  sum(cost) / sum(greatest(charge_energy_added, charge_energy_used))\nFROM charging_processes cp\n  WHERE $__timeFilter(end_date) AND duration_min >= $min_duration AND car_id = $car_id\n    AND ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence))\n",
+          "rawSql": "SELECT \n  sum(cost) FILTER (WHERE cost IS NOT NULL AND charge_energy_used > 0) / NULLIF(sum(charge_energy_used) FILTER (WHERE cost IS NOT NULL AND charge_energy_used > 0), 0)\nFROM charging_processes cp\n  WHERE $__timeFilter(end_date) AND duration_min >= $min_duration AND car_id = $car_id\n    AND ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence))\n",
           "refId": "A",
           "sql": {
             "columns": [
@@ -615,7 +615,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "WITH data AS (\n  SELECT\n\t\tcp.id,\n    cp.cost,\n    cp.charge_energy_added,\n    cp.charge_energy_used,\n\t\tCASE WHEN bool_or(fast_charger_present) IS TRUE AND bool_or(charger_phases > 0) IS NOT TRUE THEN 'DC'\n\t\t\t\t WHEN bool_or(charger_phases > 0) IS TRUE AND bool_or(fast_charger_present) IS NOT TRUE THEN 'AC' ELSE 'Unknown'\n\t\tEND AS current\n\tFROM charging_processes cp\n  RIGHT JOIN charges ON cp.id = charges.charging_process_id\n  WHERE\n\t  cp.car_id = $car_id\n    AND duration_min >= $min_duration\n\t  AND $__timeFilter(end_date)\n    AND ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence))\n  GROUP BY 1\n)\n\nSELECT \n  sum(cost) / NULLIF(sum(greatest(charge_energy_added, charge_energy_used)), 0)\nFROM data\n  WHERE current = 'DC' AND cost IS NOT NULL AND greatest(charge_energy_added, charge_energy_used) IS NOT NULL",
+          "rawSql": "WITH data AS (\n  SELECT\n\t\tcp.id,\n    cp.cost,\n    cp.charge_energy_added,\n    cp.charge_energy_used,\n\t\tCASE WHEN bool_or(fast_charger_present) IS TRUE AND bool_or(charger_phases > 0) IS NOT TRUE THEN 'DC'\n\t\t\t\t WHEN bool_or(charger_phases > 0) IS TRUE AND bool_or(fast_charger_present) IS NOT TRUE THEN 'AC' ELSE 'Unknown'\n\t\tEND AS current\n\tFROM charging_processes cp\n  LEFT JOIN charges ON cp.id = charges.charging_process_id\n  WHERE\n\t  cp.car_id = $car_id\n    AND duration_min >= $min_duration\n\t  AND $__timeFilter(end_date)\n    AND ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence))\n  GROUP BY 1\n)\n\nSELECT \n  sum(cost) FILTER (WHERE cost IS NOT NULL AND charge_energy_used > 0) / NULLIF(sum(charge_energy_used) FILTER (WHERE cost IS NOT NULL AND charge_energy_used > 0), 0)\nFROM data\n  WHERE current = 'DC'",
           "refId": "A",
           "sql": {
             "columns": [
@@ -697,7 +697,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "WITH data AS (\n  SELECT\n\t\tcp.id,\n    cp.cost,\n    cp.charge_energy_added,\n    cp.charge_energy_used,\n\t\tCASE WHEN bool_or(fast_charger_present) IS TRUE AND bool_or(charger_phases > 0) IS NOT TRUE THEN 'DC'\n\t\t\t\t WHEN bool_or(charger_phases > 0) IS TRUE AND bool_or(fast_charger_present) IS NOT TRUE THEN 'AC' ELSE 'Unknown'\n\t\tEND AS current\n\tFROM charging_processes cp\n  RIGHT JOIN charges ON cp.id = charges.charging_process_id\n  WHERE\n\t  cp.car_id = $car_id\n    AND duration_min >= $min_duration\n\t  AND $__timeFilter(end_date)\n    AND ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence))\n  GROUP BY 1\n)\n\nSELECT \n  sum(cost) / NULLIF(sum(greatest(charge_energy_added, charge_energy_used)), 0)\nFROM data\n  WHERE current = 'AC' AND cost IS NOT NULL AND greatest(charge_energy_added, charge_energy_used) IS NOT NULL",
+          "rawSql": "WITH data AS (\n  SELECT\n\t\tcp.id,\n    cp.cost,\n    cp.charge_energy_added,\n    cp.charge_energy_used,\n\t\tCASE WHEN bool_or(fast_charger_present) IS TRUE AND bool_or(charger_phases > 0) IS NOT TRUE THEN 'DC'\n\t\t\t\t WHEN bool_or(charger_phases > 0) IS TRUE AND bool_or(fast_charger_present) IS NOT TRUE THEN 'AC' ELSE 'Unknown'\n\t\tEND AS current\n\tFROM charging_processes cp\n  LEFT JOIN charges ON cp.id = charges.charging_process_id\n  WHERE\n\t  cp.car_id = $car_id\n    AND duration_min >= $min_duration\n\t  AND $__timeFilter(end_date)\n    AND ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence))\n  GROUP BY 1\n)\n\nSELECT \n  sum(cost) FILTER (WHERE cost IS NOT NULL AND charge_energy_used > 0) / NULLIF(sum(charge_energy_used) FILTER (WHERE cost IS NOT NULL AND charge_energy_used > 0), 0)\nFROM data\n  WHERE current = 'AC'",
           "refId": "A",
           "sql": {
             "columns": [
@@ -1160,7 +1160,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "WITH data AS (\n  SELECT\n\t\tcp.id,\n\t\tcp.charge_energy_added,\n\t\tCASE WHEN bool_or(fast_charger_present) IS TRUE AND bool_or(charger_phases > 0) IS NOT TRUE THEN 'DC'\n\t\t\t\t WHEN bool_or(charger_phases > 0) IS TRUE AND bool_or(fast_charger_present) IS NOT TRUE THEN 'AC' ELSE 'Unknown'\n\t\tEND AS current,\n\t\tcp.charge_energy_used\n\tFROM charging_processes cp\n  RIGHT JOIN charges ON cp.id = charges.charging_process_id\n  WHERE\n\t  cp.car_id = $car_id\n\t  AND duration_min >= $min_duration\n\t  AND $__timeFilter(end_date)\n    AND ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence))\n  GROUP BY 1,2\n)\nSELECT\n\tnow() AS time,\n\tSUM(GREATEST(charge_energy_added, charge_energy_used)) AS value,\n\tcurrent AS metric\nFROM data\nGROUP BY 3\nORDER BY metric DESC;",
+          "rawSql": "WITH data AS (\n  SELECT\n\t\tcp.id,\n\t\tcp.charge_energy_added,\n\t\tCASE WHEN bool_or(fast_charger_present) IS TRUE AND bool_or(charger_phases > 0) IS NOT TRUE THEN 'DC'\n\t\t\t\t WHEN bool_or(charger_phases > 0) IS TRUE AND bool_or(fast_charger_present) IS NOT TRUE THEN 'AC' ELSE 'Unknown'\n\t\tEND AS current,\n\t\tcp.charge_energy_used\n\tFROM charging_processes cp\n  LEFT JOIN charges ON cp.id = charges.charging_process_id\n  WHERE\n\t  cp.car_id = $car_id\n\t  AND duration_min >= $min_duration\n\t  AND $__timeFilter(end_date)\n    AND ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence))\n  GROUP BY 1,2\n)\nSELECT\n\tnow() AS time,\n\tSUM(charge_energy_used) FILTER (WHERE charge_energy_used >= 0) AS value,\n\tcurrent AS metric\nFROM data\nGROUP BY 3\nORDER BY metric DESC;",
           "refId": "A",
           "sql": {
             "columns": [
@@ -1466,7 +1466,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "WITH data AS (\n  SELECT\n\t\tcp.id,\n\t\tcp.duration_min,\n\t\tCASE WHEN bool_or(fast_charger_present) IS TRUE AND bool_or(charger_phases > 0) IS NOT TRUE THEN 'DC'\n\t\t\t\t WHEN bool_or(charger_phases > 0) IS TRUE AND bool_or(fast_charger_present) IS NOT TRUE THEN 'AC' ELSE 'Unknown'\n\t\tEND AS current\n\tFROM charging_processes cp\n  RIGHT JOIN charges ON cp.id = charges.charging_process_id\n  WHERE\n\t  cp.car_id = $car_id\n\t  AND cp.duration_min >= $min_duration\n\t  AND $__timeFilter(end_date)\n    AND ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence))\n  GROUP BY 1,2\n)\nSELECT\n\tnow() AS time,\n\tsum(duration_min) * 60 AS value,\n\tcurrent AS metric\nFROM data\nGROUP BY 3\nORDER BY metric DESC;",
+          "rawSql": "WITH data AS (\n  SELECT\n\t\tcp.id,\n\t\tcp.duration_min,\n\t\tCASE WHEN bool_or(fast_charger_present) IS TRUE AND bool_or(charger_phases > 0) IS NOT TRUE THEN 'DC'\n\t\t\t\t WHEN bool_or(charger_phases > 0) IS TRUE AND bool_or(fast_charger_present) IS NOT TRUE THEN 'AC' ELSE 'Unknown'\n\t\tEND AS current\n\tFROM charging_processes cp\n  LEFT JOIN charges ON cp.id = charges.charging_process_id\n  WHERE\n\t  cp.car_id = $car_id\n\t  AND cp.duration_min >= $min_duration\n\t  AND $__timeFilter(end_date)\n    AND ('${geofence:pipe}' = '-1' OR cp.geofence_id in ($geofence))\n  GROUP BY 1,2\n)\nSELECT\n\tnow() AS time,\n\tsum(duration_min) * 60 AS value,\n\tcurrent AS metric\nFROM data\nGROUP BY 3\nORDER BY metric DESC;",
           "refId": "A",
           "sql": {
             "columns": [
@@ -1834,7 +1834,9 @@
       "options": {
         "cellHeight": "sm",
         "showHeader": true,
-        "sortBy": []
+        "showRowNumbers": false,
+        "sortBy": [],
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -2045,7 +2047,9 @@
       "options": {
         "cellHeight": "sm",
         "showHeader": true,
-        "sortBy": []
+        "showRowNumbers": false,
+        "sortBy": [],
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -2165,7 +2169,9 @@
       "id": 4,
       "options": {
         "cellHeight": "sm",
-        "showHeader": true
+        "showHeader": true,
+        "showRowNumbers": false,
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -2281,7 +2287,9 @@
       "id": 6,
       "options": {
         "cellHeight": "sm",
-        "showHeader": true
+        "showHeader": true,
+        "showRowNumbers": false,
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [

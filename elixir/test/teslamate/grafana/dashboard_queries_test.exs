@@ -11,13 +11,30 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
   # The energy integration falls back to charger_power when phase detection
   # fails (#5558). Power expressions built on the determine_phases variable
   # replicate that integration and must carry the same fallback.
-  @phases_power_without_fallback ~r/(?<!coalesce\()cast\(nullif\(\$\{determine_phases:sqlstring\}, ''\) as numeric\) \* charger_actual_current/
+  @phases_power_without_fallback ~r/(?<!coalesce\()(?<![\w.])(?:cast\(nullif\(\$\{determine_phases:sqlstring\}, ''\) as numeric\)|(?:\w+\.)?phases) \* (?:\w+\.)?charger_actual_current/
 
   # charger_actual_current and charger_voltage are smallint columns and
   # Postgres multiplies two smallints into a smallint — battery-side DC
   # readings (e.g. 155 A x 230 V) overflow the product. A chain that already
   # starts with a wider type is safe.
   @uncast_smallint_product ~r/(?<!\* )(?:\w+\.)?charger_actual_current \* (?:\w+\.)?charger_voltage/
+
+  # TeslaMate stores the position that ends a drive once, with the drive's
+  # drive_id, so the last position of one drive can be followed directly by
+  # the first position of the next drive. A window over positions therefore
+  # compares the neighbour's drive_id with the row's to tell whether both
+  # belong to the same drive; a test for null counts the step between two
+  # drives as driving.
+  @drive_id_window ~r/
+    (?(DEFINE)
+      (?<window_spec> \( (?: [^()]++ | (?&window_spec) )*+ \) )
+      (?<comparison> \ ?(?:=|<>|!=)\ ? | \ is\ (?:not\ )?distinct\ from\ )
+      (?<column> \b(?:\w+\.)?drive_id\b )
+    )
+    (?<compared_before> (?&column) (?&comparison) )?
+    (?<window> \b(?:lead|lag)\ ?\(\ ?(?:\w+\.)?drive_id\b[^()]*\)\ over\ (?:\w++|(?&window_spec)) )
+    (?<compared_after> (?&comparison) (?&column) )?
+  /x
 
   test "latest position queries select measured rows for one car" do
     queries = dashboard_directory_queries()
@@ -129,6 +146,19 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
         " * charger_voltage / 1000.0, charger_power) else charger_power end)"
 
     refute normalize(fixed) =~ @phases_power_without_fallback
+
+    per_row_unfixed =
+      "avg(case when c.charger_phases >= 1 then " <>
+        "ph.phases * charger_actual_current * charger_voltage / 1000.0 else c.charger_power end)"
+
+    assert normalize(per_row_unfixed) =~ @phases_power_without_fallback
+
+    per_row_fixed =
+      "avg(case when c.charger_phases >= 1 then " <>
+        "coalesce(ph.phases * charger_actual_current * charger_voltage / 1000.0, c.charger_power) " <>
+        "else c.charger_power end)"
+
+    refute normalize(per_row_fixed) =~ @phases_power_without_fallback
   end
 
   test "phase detection queries never yield a phase count of zero" do
@@ -167,6 +197,49 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
 
     numeric_chain = "cast(x as numeric) * charger_actual_current * charger_voltage / 1000.0"
     refute normalize(numeric_chain) =~ @uncast_smallint_product
+  end
+
+  test "drive_id windows compare the neighbour's drive_id with the row's" do
+    offenders =
+      dashboard_directory_queries()
+      |> Enum.flat_map(fn {path, query} ->
+        query
+        |> uncompared_drive_id_windows()
+        |> Enum.map(&"#{path}: #{&1}")
+      end)
+
+    assert offenders == []
+  end
+
+  test "detector flags a drive_id window that is not compared with the row's drive_id" do
+    queries = [
+      "case when drive_id is not null and lead(drive_id) over w is not null " <>
+        "then 'drive_start' else 'something' end",
+      "case when lead(drive_id) over win is not null then 1 end",
+      "case when lag(p.drive_id, 1) over (order by date) is null then 1 end",
+      "coalesce(lead(drive_id) over (order by coalesce(date, now())), 0)"
+    ]
+
+    for query <- queries do
+      assert uncompared_drive_id_windows(query) != [], query
+    end
+  end
+
+  test "detector accepts a drive_id window compared with the row's drive_id" do
+    queries = [
+      "case when drive_id is not null and lead(drive_id) over w = drive_id " <>
+        "then 'drive_start' else 'something' end",
+      "case when lead(drive_id) over win = drive_id then 1 end",
+      "case when p.drive_id = lag(p.drive_id) over (order by date) then 1 end",
+      "case when lag(drive_id) over (order by coalesce(date, now())) = drive_id then 1 end",
+      "case when lead(drive_id) over w <> drive_id then 1 end",
+      "case when lead(drive_id) over w is distinct from drive_id then 1 end",
+      "case when drive_id is not distinct from lag(drive_id, 1) over w then 1 end"
+    ]
+
+    for query <- queries do
+      assert uncompared_drive_id_windows(query) == [], query
+    end
   end
 
   defp dashboard_directory_queries do
@@ -228,5 +301,13 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
           block
         )
     end)
+  end
+  defp uncompared_drive_id_windows(query) do
+    @drive_id_window
+    |> Regex.scan(normalize(query), capture: ["compared_before", "window", "compared_after"])
+    |> Enum.filter(fn [compared_before, _window, compared_after] ->
+      compared_before == "" and compared_after == ""
+    end)
+    |> Enum.map(fn [_compared_before, window, _compared_after] -> window end)
   end
 end

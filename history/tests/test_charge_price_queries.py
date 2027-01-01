@@ -49,8 +49,11 @@ class ChargePriceQueries(unittest.TestCase):
         self.db.execute("""INSERT INTO charging_processes(id,cost,charge_energy_used) VALUES
           (1,10,10),(2,100,NULL),(3,NULL,20),(4,10,10),(5,100,NULL),(6,NULL,20);
           INSERT INTO charges VALUES (1,NULL,true),(2,NULL,true),(3,NULL,true),(4,3,false),(5,3,false),(6,3,false)""")
-        for panel in (7,8):
+        self.db.execute("UPDATE charging_processes SET charge_energy_added=30 WHERE id IN (1,4)")
+        for panel in (6,7,8):
             self.assertEqual(self.db.execute(self.query("charging-stats",panel)).fetchone()[0],1)
+        self.db.execute("UPDATE charging_processes SET cost=0 WHERE id IN (1,4)")
+        self.assertEqual(self.db.execute(self.query("charging-stats",6)).fetchone()[0],0)
         self.db.execute("UPDATE charging_processes SET charge_energy_used=0")
         self.assertIsNone(self.db.execute(self.query("charging-stats",7)).fetchone()[0])
 
