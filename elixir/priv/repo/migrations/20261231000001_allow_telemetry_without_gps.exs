@@ -10,7 +10,6 @@ defmodule TeslaMate.Repo.Migrations.AllowTelemetryWithoutGps do
                "(latitude IS NULL) = (longitude IS NULL) AND (gps_as_of IS NULL OR latitude IS NOT NULL)"
            )
 
-    create index(:positions, [:car_id, :gps_as_of], where: "gps_as_of IS NOT NULL")
     execute "ALTER TABLE charging_processes ALTER COLUMN position_id DROP NOT NULL"
   end
 
@@ -21,7 +20,6 @@ defmodule TeslaMate.Repo.Migrations.AllowTelemetryWithoutGps do
 
     execute "DO $$ BEGIN IF EXISTS (SELECT 1 FROM positions WHERE gps_as_of IS NOT NULL) THEN RAISE EXCEPTION 'back up acquired GPS timestamps before rollback'; END IF; END $$"
 
-    drop index(:positions, [:car_id, :gps_as_of])
     drop constraint(:positions, :positions_coordinate_pair)
     alter table(:positions), do: remove(:gps_as_of)
   end
