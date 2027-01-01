@@ -6,6 +6,8 @@ defmodule TeslaMate.Log.Position do
 
   schema "positions" do
     field :date, :utc_datetime_usec
+    # Internal origin of this observation, never cast from caller-provided fields.
+    field :streamed, :boolean
     field :gps_as_of, :utc_datetime_usec
     field :latitude, :decimal, read_after_writes: true
     field :longitude, :decimal, read_after_writes: true

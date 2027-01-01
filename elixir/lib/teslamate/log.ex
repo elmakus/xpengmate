@@ -223,11 +223,23 @@ defmodule TeslaMate.Log do
 
   ## Position
 
-  def insert_position(%Drive{id: id, car_id: car_id}, attrs),
-    do: insert_position_record(%Position{car_id: car_id, drive_id: id}, attrs)
+  def insert_position(parent, attrs), do: insert_position(parent, attrs, nil)
 
-  def insert_position(%Car{id: id}, attrs),
-    do: insert_position_record(%Position{car_id: id}, attrs)
+  @doc false
+  def insert_position(%Drive{id: id, car_id: car_id}, attrs, origin)
+      when origin in [nil, :poll, :stream],
+      do:
+        insert_position_record(
+          %Position{car_id: car_id, drive_id: id, streamed: source_flag(origin)},
+          attrs
+        )
+
+  def insert_position(%Car{id: id}, attrs, origin) when origin in [nil, :poll, :stream],
+    do: insert_position_record(%Position{car_id: id, streamed: source_flag(origin)}, attrs)
+
+  defp source_flag(nil), do: nil
+  defp source_flag(:stream), do: true
+  defp source_flag(:poll), do: false
 
   defp insert_position_record(position, %{gps_as_of: %DateTime{} = fix} = attrs) do
     # Serialize independent writers for the same vehicle; stale geometry must
@@ -321,63 +333,14 @@ defmodule TeslaMate.Log do
     |> Repo.one()
   end
 
-  def get_positions_without_elevation(min_id \\ 0, opts \\ []) do
-    limit = Keyword.get(opts, :limit, 100)
+  defdelegate get_positions_without_elevation(id), to: __MODULE__.Terrain, as: :missing
+  defdelegate get_terrain_elevation_drives(opts \\ []), to: __MODULE__.Terrain, as: :queued
 
-    date_earliest =
-      cond do
-        min_id == 0 ->
-          DateTime.add(DateTime.utc_now(), -10, :day)
+  defdelegate add_terrain_elevation(id, answers, status, opts \\ []),
+    to: __MODULE__.Terrain,
+    as: :apply_answers
 
-        true ->
-          {:ok, default_date_earliest, _} = DateTime.from_iso8601("2003-07-01T00:00:00Z")
-          default_date_earliest
-      end
-
-    naive_date_earliest = DateTime.to_naive(date_earliest)
-
-    non_streamed_drives =
-      Repo.all(
-        from(d in Drive,
-          as: :d,
-          where:
-            d.start_date > ^naive_date_earliest and
-              exists(
-                from(p in Position,
-                  where: p.drive_id == parent_as(:d).id and p.id > ^min_id
-                )
-              ) and
-              not exists(
-                from(p in Position,
-                  where:
-                    p.drive_id == parent_as(:d).id and p.id > ^min_id and
-                      not is_nil(p.odometer) and is_nil(p.ideal_battery_range_km) and
-                      is_nil(p.est_battery_range_km) and is_nil(p.rated_battery_range_km)
-                )
-              ),
-          select: d.id
-        )
-      )
-
-    Position
-    |> where(
-      [p],
-      p.id > ^min_id and not is_nil(p.latitude) and not is_nil(p.longitude) and
-        is_nil(p.elevation) and p.drive_id in ^non_streamed_drives and
-        p.date > ^naive_date_earliest
-    )
-    |> order_by(asc: :id)
-    |> limit(^limit)
-    |> Repo.all()
-    |> Enum.reverse()
-    |> case do
-      [%Position{id: next} | _] = positions ->
-        {Enum.reverse(positions), next}
-
-      [] ->
-        {[], nil}
-    end
-  end
+  def in_stream_gap?(preceding), do: preceding >= 2
 
   def update_position(%Position{} = position, attrs) do
     position
@@ -396,7 +359,21 @@ defmodule TeslaMate.Log do
   end
 
   def close_drive(%Drive{} = drive, opts \\ []) do
-    with {:ok, closed} <- close_drive_record(drive) do
+    result =
+      Repo.transaction(fn ->
+        locked = Repo.one!(from d in Drive, where: d.id == ^drive.id, lock: "FOR NO KEY UPDATE")
+
+        case close_drive_record(locked) do
+          {:ok, closed} ->
+            if Ecto.get_meta(closed, :state) != :deleted, do: __MODULE__.Terrain.enqueue(closed)
+            closed
+
+          {:error, reason} ->
+            Repo.rollback(reason)
+        end
+      end)
+
+    with {:ok, closed} <- result do
       {:ok, TeslaMate.Repair.after_commit(closed, Keyword.get(opts, :lookup_address, true))}
     end
   end
@@ -465,31 +442,7 @@ defmodule TeslaMate.Log do
         where: p.drive_id == ^id,
         limit: 1
 
-    # If the sum of elevation gains exceeds the max value of a smallint (32767), set it to 0.
-    # If the sum of elevation losses exceeds the max value of a smallint (32767), set it to 0.
-    elevation_data =
-      from p1 in subquery(
-             from p in Position,
-               where: p.drive_id == ^id and not is_nil(p.elevation),
-               select: %{
-                 elevation_diff:
-                   p.elevation - (lag(p.elevation) |> over(order_by: [asc: p.date, asc: p.id]))
-               }
-           ),
-           select: %{
-             elevation_gains:
-               fragment(
-                 "COALESCE(NULLIF(LEAST(SUM(CASE WHEN ? > 0 THEN ? ELSE 0 END), 32768), 32768), 0)",
-                 p1.elevation_diff,
-                 p1.elevation_diff
-               ),
-             elevation_losses:
-               fragment(
-                 "COALESCE(NULLIF(LEAST(SUM(CASE WHEN ? < 0 THEN ABS(?) ELSE 0 END), 32768), 32768), 0)",
-                 p1.elevation_diff,
-                 p1.elevation_diff
-               )
-           }
+    elevation_data = __MODULE__.Terrain.elevation_data(id)
 
     query =
       from d0 in subquery(drive_data),
@@ -573,7 +526,9 @@ defmodule TeslaMate.Log do
 
       position =
         if is_integer(pos_id) do
-          Repo.one(from p in Position, where: p.id == ^pos_id and p.car_id == ^id, lock: "FOR SHARE")
+          Repo.one(
+            from p in Position, where: p.id == ^pos_id and p.car_id == ^id, lock: "FOR SHARE"
+          )
         end
 
       accepted = if timely_charge_fix?(position, charge_date), do: position
@@ -587,19 +542,27 @@ defmodule TeslaMate.Log do
     Repo.transaction(fn ->
       lock_charge_car(id)
 
-      previous = if is_integer(id) and match?(%DateTime{}, attrs[:gps_as_of]), do: newest_fix(id, attrs.gps_as_of)
+      previous =
+        if is_integer(id) and match?(%DateTime{}, attrs[:gps_as_of]),
+          do: newest_fix(id, attrs.gps_as_of)
+
       accepted =
         if timely_charge_fix?(attrs, charge_date) do
           case previous do
-            nil -> insert_charge_position!(car, attrs)
+            nil -> insert_charge_position!(car, attrs, opts)
             previous -> if same_standalone_fix?(previous, attrs), do: previous
           end
         end
 
       # A drive-to-charge handoff uses the stored-row clause above. For a new
       # poll whose fix is ineligible retain its other readings once, unlinked.
-      if is_nil(accepted) and measured_position?(attrs) and not stored_observation?(previous, attrs) do
-        insert_charge_position!(car, Map.merge(attrs, %{latitude: nil, longitude: nil, elevation: nil, gps_as_of: nil}))
+      if is_nil(accepted) and measured_position?(attrs) and
+           not stored_observation?(previous, attrs) do
+        insert_charge_position!(
+          car,
+          Map.merge(attrs, %{latitude: nil, longitude: nil, elevation: nil, gps_as_of: nil}),
+          opts
+        )
       end
 
       save_charge!(id, charge_date, accepted)
@@ -623,8 +586,11 @@ defmodule TeslaMate.Log do
             :error -> false
           end
 
-        {:ok, old} -> old == value
-        :error -> false
+        {:ok, old} ->
+          old == value
+
+        :error ->
+          false
       end
     end)
   end
@@ -633,27 +599,34 @@ defmodule TeslaMate.Log do
 
   defp measured_position?(attrs) do
     not is_nil(Map.get(attrs, :date)) and
-      Enum.any?(Map.drop(attrs, [:date, :latitude, :longitude, :elevation, :gps_as_of, :streamed]), fn {_k, v} -> not is_nil(v) end)
+      Enum.any?(
+        Map.drop(attrs, [:date, :latitude, :longitude, :elevation, :gps_as_of, :streamed]),
+        fn {_k, v} -> not is_nil(v) end
+      )
   end
 
-  defp insert_charge_position!(car, attrs) do
-    case insert_position(car, attrs) do
+  defp insert_charge_position!(car, attrs, opts) do
+    case insert_position(car, attrs, Keyword.get(opts, :position_origin)) do
       {:ok, pos} -> pos
       {:error, reason} -> Repo.rollback(reason)
     end
   end
 
-  defp timely_charge_fix?(%{date: %DateTime{} = at, gps_as_of: %DateTime{} = fix,
-                            latitude: lat, longitude: lng}, %DateTime{} = charged)
+  defp timely_charge_fix?(
+         %{date: %DateTime{} = at, gps_as_of: %DateTime{} = fix, latitude: lat, longitude: lng},
+         %DateTime{} = charged
+       )
        when not is_nil(lat) and not is_nil(lng) do
     not DateTime.after?(fix, at) and not DateTime.after?(at, charged) and
-      DateTime.compare(DateTime.truncate(fix,:second), DateTime.truncate(charged,:second)) == :eq
+      DateTime.compare(DateTime.truncate(fix, :second), DateTime.truncate(charged, :second)) ==
+        :eq
   end
 
   defp timely_charge_fix?(_, _), do: false
 
   defp locate_charge({:ok, charge}, opts),
     do: {:ok, TeslaMate.Repair.after_commit(charge, Keyword.get(opts, :lookup_address, true))}
+
   defp locate_charge(error, _opts), do: error
 
   defp save_charge!(id, charge_date, position) do
@@ -662,8 +635,11 @@ defmodule TeslaMate.Log do
         with %GeoFence{id: found} <- Locations.find_geofence(position), do: found
       end
 
-    case %ChargingProcess{car_id: id, position_id: position && position.id,
-                          geofence_id: geofence_id}
+    case %ChargingProcess{
+           car_id: id,
+           position_id: position && position.id,
+           geofence_id: geofence_id
+         }
          |> ChargingProcess.changeset(%{start_date: charge_date})
          |> Repo.insert() do
       {:ok, charge} -> Repo.preload(charge, [:position, :address, :geofence])

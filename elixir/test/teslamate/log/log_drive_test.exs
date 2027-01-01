@@ -172,7 +172,7 @@ defmodule TeslaMate.LogDriveTest do
       assert {:ok, drive} = Log.start_drive(car)
 
       for p <- positions do
-        assert {:ok, _} = Log.insert_position(drive, p)
+        assert {:ok, _} = Log.insert_position(drive, Map.put(p, :gps_as_of, p.date))
       end
 
       assert {:ok, drive} = Log.close_drive(drive)
@@ -397,8 +397,8 @@ defmodule TeslaMate.LogDriveTest do
 
       assert {:ok, drive} = Log.close_drive(drive)
 
-      assert drive.ascent == 0
-      assert drive.descent == 0
+      assert is_nil(drive.ascent)
+      assert is_nil(drive.descent)
     end
   end
 end

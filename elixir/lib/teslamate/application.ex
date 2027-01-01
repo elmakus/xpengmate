@@ -33,6 +33,7 @@ defmodule TeslaMate.Application do
           TeslaMateWeb.Endpoint,
           {Task.Supervisor, name: TeslaMate.TaskSupervisor},
           TeslaMate.Terrain,
+          TeslaMate.Terrain.Repair,
           TeslaMate.Vehicles,
           if(mqtt_config != nil, do: {TeslaMate.Mqtt, mqtt_config}),
           TeslaMate.Repair

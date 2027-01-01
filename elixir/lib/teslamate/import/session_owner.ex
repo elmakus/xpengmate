@@ -228,7 +228,8 @@ defmodule TeslaMate.Import.SessionOwner do
 
   # ZIP/relay ownership is lazily initialized by the separate history writer.
   # A query failure raises and rolls back; it is not interpreted as "unowned".
-  defp history_owned?(schema, id),
+  @doc false
+  def history_owned?(schema, id),
     do:
       marked?(
         if(schema == Drive, do: ~w(drive export-drive), else: ~w(charging_process export-charge)),

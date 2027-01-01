@@ -130,6 +130,24 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
   def position(%__MODULE__{shown: %{latitude: {lat, _}, longitude: {lng, _}}}), do: {lat, lng}
   def position(%__MODULE__{}), do: :unobserved
 
+  @doc "Location only if the displayed pair belongs to a dated GPS acquisition."
+  def acquired_position(%__MODULE__{
+        shown: %{latitude: {lat, at}, longitude: {lon, at}, gps_as_of: {seconds, at}}
+      })
+      when is_integer(seconds) and seconds > 0 and
+             at == seconds * 1000 do
+    if coordinate?(lat, 90) and coordinate?(lon, 180), do: {lat, lon}, else: :unobserved
+  end
+
+  def acquired_position(_), do: :unobserved
+
+  defp coordinate?(number, max) when is_number(number), do: number >= -max and number <= max
+
+  defp coordinate?(%Decimal{coef: value} = number, max) when is_integer(value),
+    do: Decimal.compare(number, -max) != :lt and Decimal.compare(number, max) != :gt
+
+  defp coordinate?(_, _), do: false
+
   @doc "The geofence of the shown position."
   def put_geofence(%__MODULE__{} = model, geofence), do: put_derived(model, :geofence, geofence)
 
@@ -139,7 +157,8 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
   end
 
   @doc "Whether the terrain elevation belongs to the shown position."
-  def terrain_current?(%__MODULE__{} = model), do: model.terrain_position == position(model)
+  def terrain_current?(%__MODULE__{} = model),
+    do: model.terrain_position == acquired_position(model)
 
   def base(%__MODULE__{base: base}), do: base
   def polled?(%__MODULE__{polled?: polled?}), do: polled?
@@ -148,7 +167,9 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
   The shown frame fields and derived values, as reported (raw units). The
   elevation is the frame's with streaming and the terrain's without it.
   """
-  def shown(%__MODULE__{shown: shown}, streaming?) do
+  def shown(%__MODULE__{shown: shown} = model, streaming?) do
+    shown = if terrain_current?(model), do: shown, else: Map.delete(shown, :terrain_elevation)
+
     shown
     |> Map.new(fn {field, {value, _timestamp}} -> {field, value} end)
     |> select_elevation(streaming?)
@@ -166,7 +187,7 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
   end
 
   defp observe_drive(model, %Drive{gps_as_of: seconds, timestamp: ms} = drive)
-       when is_integer(seconds) and is_integer(ms) do
+       when is_integer(seconds) and seconds > 0 and is_integer(ms) and seconds * 1000 <= ms do
     {point, measurements} =
       Enum.split_with(drive_values(drive), fn {field, _} -> field in [:latitude, :longitude] end)
 

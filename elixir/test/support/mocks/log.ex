@@ -54,10 +54,6 @@ defmodule LogMock do
     GenServer.call(name, {:insert_charge, cproc, attrs})
   end
 
-  def get_positions_without_elevation(name, min_id, opts) do
-    GenServer.call(name, {:get_positions_without_elevation, min_id, opts})
-  end
-
   def update_car(name, car, attrs, opts) do
     GenServer.call(name, {:update_car, car, attrs, opts})
   end
@@ -163,11 +159,6 @@ defmodule LogMock do
   def handle_call({:insert_missed_update, _, _, _} = action, _from, %State{pid: pid} = state) do
     send(pid, action)
     {:reply, {:ok, %Update{}}, state}
-  end
-
-  def handle_call({:get_positions_without_elevation, min_id, _opts}, _from, state) do
-    send(state.pid, {:get_positions_without_elevation, min_id})
-    {:reply, {[], nil}, state}
   end
 
   def handle_call({:update_car, car, attrs, _opts} = _action, _from, %State{pid: _pid} = state) do

@@ -428,3 +428,9 @@ The engine vendors code from [xpengtoolkit](https://github.com/xpengtoolkit/xpen
 (AGPL-3.0-or-later); the exact revision is pinned in
 [engine/VENDOR.md](engine/VENDOR.md). Historical data may come from
 [EVConduit](https://evconduit.com) under that service's terms.
+
+Terrain elevation uses only existing SRTM HGT tiles in `SRTM_CACHE`; missing or
+unreadable tiles do not trigger a remote request. A measured flat route has
+zero ascent or descent; insufficient or overflowing measurements are unknown.
+Only a closed, newly observed live drive with verified GPS and known observation
+sources is eligible for repair. Imported and unclassified positions are not backfilled.
