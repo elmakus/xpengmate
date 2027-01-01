@@ -64,43 +64,6 @@ defmodule TeslaMateWeb.XpengMateLive.Index do
   # The two services are on the compose network, so these calls are fast. Doing
   # them in the LiveView process (rather than start_async) keeps the first
   # rendered frame complete instead of showing a placeholder that fills in.
-  defp assign_status(socket) do
-    engine = fetch_engine()
-    history = fetch_history()
-    exports = fetch_exports()
-
-    socket
-    |> assign(
-      loading: false,
-      engine: engine,
-      history: history,
-      exports: exports,
-      agent: TeslaMate.Agent.status()
-    )
-    |> maybe_hydrate()
-    |> schedule_refresh(history, exports)
-  end
-
-  # First paint hydrates the forms; after a save the persisted values must win
-  # over what the user typed, which is how the page proves the change stuck.
-  defp maybe_hydrate(%{assigns: %{hydrating: false}} = socket), do: hydrate_forms(socket)
-  defp maybe_hydrate(%{assigns: %{pending_save: true}} = socket), do: hydrate_forms(socket)
-  defp maybe_hydrate(socket), do: socket
-
-  defp schedule_refresh(socket, history, exports) do
-    history_running = match?(%{"running" => true}, history)
-    exports_running = match?(%{"running" => true}, exports)
-
-    if history_running or exports_running do
-      Process.send_after(self(), :reload, 5_000)
-    end
-
-    socket
-  end
-
-  # -- source ------------------------------------------------
-
-  @impl true
   def handle_event("validate_source", %{"source" => params}, socket) do
     {:noreply, assign(socket, source_form: to_form(params, as: :source))}
   end
@@ -327,6 +290,42 @@ defmodule TeslaMateWeb.XpengMateLive.Index do
   end
 
   # -- helpers -----------------------------------------------
+
+  defp assign_status(socket) do
+    engine = fetch_engine()
+    history = fetch_history()
+    exports = fetch_exports()
+
+    socket
+    |> assign(
+      loading: false,
+      engine: engine,
+      history: history,
+      exports: exports,
+      agent: TeslaMate.Agent.status()
+    )
+    |> maybe_hydrate()
+    |> schedule_refresh(history, exports)
+  end
+
+  # First paint hydrates the forms; after a save the persisted values must win
+  # over what the user typed, which is how the page proves the change stuck.
+  defp maybe_hydrate(%{assigns: %{hydrating: false}} = socket), do: hydrate_forms(socket)
+  defp maybe_hydrate(%{assigns: %{pending_save: true}} = socket), do: hydrate_forms(socket)
+  defp maybe_hydrate(socket), do: socket
+
+  defp schedule_refresh(socket, history, exports) do
+    history_running = match?(%{"running" => true}, history)
+    exports_running = match?(%{"running" => true}, exports)
+
+    if history_running or exports_running do
+      Process.send_after(self(), :reload, 5_000)
+    end
+
+    socket
+  end
+
+  # -- source ------------------------------------------------
 
   defp fetch_engine do
     case Client.engine_status() do
