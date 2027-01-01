@@ -36,6 +36,19 @@ defmodule TeslaMateWeb.SignInLiveTest do
     assert_redirect(view, "/", 1000)
   end
 
+  test "configured provider keeps the ordinary sign-in action", %{conn: conn} do
+    System.put_env("TOKEN", "local-test-provider")
+    on_exit(fn -> System.delete_env("TOKEN") end)
+
+    assert {:ok, view, _html} = live(conn, "/sign_in")
+    assert has_element?(view, "#tokens", "Sign in using the vehicle provider configured on this server.")
+    assert has_element?(view, "#tokens button[type=submit]:not([disabled])") or
+             has_element?(view, "#tokens input[type=submit]:not([disabled])")
+    render_submit(view, :sign_in, %{})
+    assert_receive {ApiMock, {:sign_in, %TeslaMate.Auth.Tokens{}}}
+    assert_redirect(view, "/", 1000)
+  end
+
   @tag sign_in: {:error, %TeslaApi.Error{reason: :invalid_tokens, message: "login_required"}}
   test "says the tokens are invalid if the auth server rejects them", %{conn: conn} do
     view = submit_tokens(conn)

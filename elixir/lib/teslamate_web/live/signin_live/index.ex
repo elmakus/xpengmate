@@ -16,8 +16,7 @@ defmodule TeslaMateWeb.SignInLive.Index do
       error: nil,
       signing_in: false,
       changeset: Auth.change_tokens(),
-      token: System.get_env("TOKEN", ""),
-      provider: System.get_env("TESLA_AUTH_HOST", "https://auth.tesla.com")
+      provider_configured: System.get_env("TOKEN", "") != ""
     }
 
     {:ok, assign(socket, assigns)}

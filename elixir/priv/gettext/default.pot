@@ -650,9 +650,9 @@ msgstr ""
 msgid "Expected Finish Time"
 msgstr ""
 
-#: lib/teslamate_web/live/signin_live/index.html.heex:60
+#: lib/teslamate_web/live/signin_live/index.html.heex:52
 #, elixir-autogen, elixir-format
-msgid "You are using the API key (%{token}) provided by %{url}. It will allow your TeslaMate to access the official Tesla Fleet API and Tesla Telemetry streaming."
+msgid "Sign in using the vehicle provider configured on this server."
 msgstr ""
 
 #: lib/teslamate_web/live/settings_live/index.html.heex:30

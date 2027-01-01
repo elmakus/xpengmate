@@ -15,7 +15,7 @@
         </div>
       <% end %>
 
-      <%= if @token == "" do %>
+      <%= if not @provider_configured do %>
         <div class="field">
           {label(f, :access, gettext("Access Token"), class: "label")}
           <div class="control has-icons-left">
@@ -49,20 +49,7 @@
         </div>
       <% else %>
         <p class="is-size-7 has-text-centered is-italic has-text-weight-light">
-          <% provider_link =
-            link(@provider,
-              to: @provider,
-              target: "_blank",
-              rel: "noopener noreferrer"
-            ) %>
-
-          {raw(
-            gettext(
-              "You are using the API key (%{token}) provided by %{url}. It will allow your TeslaMate to access the official Tesla Fleet API and Tesla Telemetry streaming.",
-              token: @token,
-              url: safe_to_string(provider_link)
-            )
-          )}
+          {gettext("Sign in using the vehicle provider configured on this server.")}
         </p>
       <% end %>
 
@@ -77,7 +64,7 @@
               if(@signing_in, do: "is-loading")
             ],
             disabled:
-              if @token == "" do
+              if not @provider_configured do
                 !@changeset.valid?
               else
                 false
@@ -87,7 +74,7 @@
         </div>
       </div>
 
-      <%= if @token == "" do %>
+      <%= if not @provider_configured do %>
         <p class="is-size-7 has-text-centered is-italic has-text-weight-light">
           <% here_link =
             link(gettext("here"),
