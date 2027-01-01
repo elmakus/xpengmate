@@ -44,7 +44,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "TeslaMate"
       },
-      "description": "Pack: 91 kWh gross / 87.5 kWh usable (3.5 kWh buffer), so the SOC scale and the capacity estimate are against the usable 87.5 kWh. Usable (new) is the custom capacity (87.5) when set. Usable (now) = sum(charge energy added) / sum(SOC increase) over the latest 100 charging sessions with at least a 5% rise. Difference = now - new.",
+      "description": "When new is the selected car’s configured usable capacity. Now estimates capacity from the latest ten qualifying closed charges: total measured net pack kWh divided by total SOC gain. Each needs full pack coverage, matching start/end SOC observations, at least 5 percentage points gained and more than 1 kWh. Only separately verified standardized samples could supply a range-based estimate. A historical maximum is not a factory reference.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -107,7 +107,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT  \n  CASE WHEN $custom_kwh_new > 0 THEN $custom_kwh_new ELSE ('$aux'::json ->> 'MaxCapacity')::float END as \"Usable (new)\", \n  ('$aux'::json ->> 'CurrentCapacity')::float as \"Usable (now)\",\n  ('$aux'::json ->> 'CurrentCapacity')::float - CASE WHEN $custom_kwh_new > 0 THEN $custom_kwh_new ELSE ('$aux'::json ->> 'MaxCapacity')::float END as \"Difference\"",
+          "rawSql": "SELECT ('$aux'::json ->> 'UsableNew')::numeric AS \"Usable (new, configured)\",\n  ('$aux'::json ->> 'CurrentCapacity')::numeric AS \"Usable (now, estimated)\",\n  ('$aux'::json ->> 'CurrentCapacity')::numeric - ('$aux'::json ->> 'UsableNew')::numeric AS \"Difference\",\n  ('$aux'::json ->> 'EstimatedMax')::numeric AS \"Historical maximum (estimated)\"",
           "refId": "A",
           "sql": {
             "columns": [
@@ -250,7 +250,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT  \n  CASE WHEN $custom_max_range > 0 THEN $custom_max_range ELSE ('$aux'::json ->> 'MaxRange')::float END as \"maxrange_$length_unit\",\n  ('$aux'::json ->> 'CurrentRange')::float  as \"currentrange_$length_unit\",\n  CASE WHEN $custom_max_range > 0 THEN $custom_max_range ELSE ('$aux'::json ->> 'MaxRange')::float END - ('$aux'::json ->> 'CurrentRange')::float as \"range_lost_$length_unit\"",
+          "rawSql": "WITH r AS (SELECT ('$aux'::json ->> 'UsableNew')::numeric / NULLIF(('$aux'::json ->> 'RatedKwhPerKm')::numeric,0) AS rated_new, ('$aux'::json ->> 'RatedFullKm')::numeric AS rated_now,\n  CASE WHEN '$preferred_range'='rated' THEN 1 WHEN '$preferred_range'='ideal' THEN ('$aux'::json ->> 'IdealPerRated')::numeric END AS factor)\nSELECT convert_km(rated_new * factor,'$length_unit') AS \"maxrange_$length_unit\",\n       convert_km(rated_now * factor,'$length_unit') AS \"currentrange_$length_unit\",\n       convert_km((rated_new-rated_now) * factor,'$length_unit') AS \"range_lost_$length_unit\"\nFROM r",
           "refId": "A",
           "sql": {
             "columns": [
@@ -272,7 +272,8 @@
         }
       ],
       "title": "Ranges [$preferred_range]",
-      "type": "stat"
+      "type": "stat",
+      "description": "Requires a verified standardized range and rated efficiency. A dynamic or unverified display range cannot measure battery wear."
     },
     {
       "datasource": {
@@ -551,7 +552,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "WITH data AS (\n  SELECT\n\t\tcp.id,\n\t\tcp.charge_energy_added,\n\t\tCASE WHEN bool_or(fast_charger_present) IS TRUE AND bool_or(charger_phases > 0) IS NOT TRUE THEN 'DC'\n\t\t\t\t WHEN bool_or(charger_phases > 0) IS TRUE AND bool_or(fast_charger_present) IS NOT TRUE THEN 'AC' ELSE 'Unknown'\n\t\tEND AS current,\n\t\tcp.charge_energy_used\n\tFROM charging_processes cp\n  LEFT JOIN charges ON cp.id = charges.charging_process_id\n  WHERE\n\t  cp.car_id = $car_id\n\t  AND GREATEST(cp.charge_energy_added, cp.charge_energy_used) > 0.01\n  GROUP BY 1,2\n)\nSELECT\n\tnow() AS time,\n\tSUM(GREATEST(charge_energy_added, charge_energy_used)) AS value,\n\tcurrent AS metric\nFROM data\nGROUP BY 3\nORDER BY metric DESC;",
+          "rawSql": "WITH data AS (\n  SELECT\n\t\tcp.id,\n\t\tcp.charge_energy_added,\n\t\tCASE WHEN bool_or(fast_charger_present) IS TRUE AND bool_or(charger_phases > 0) IS NOT TRUE THEN 'DC'\n\t\t\t\t WHEN bool_or(charger_phases > 0) IS TRUE AND bool_or(fast_charger_present) IS NOT TRUE THEN 'AC' ELSE 'Unknown'\n\t\tEND AS current,\n\t\tcp.charge_energy_used\n\tFROM charging_processes cp\n  LEFT JOIN charges ON cp.id = charges.charging_process_id\n  WHERE\n\t  cp.car_id = $car_id\n\t  AND cp.charge_energy_used > 0\n  GROUP BY 1,2\n)\nSELECT\n\tnow() AS time,\n\tSUM(charge_energy_used) AS value,\n\tcurrent AS metric\nFROM data\nGROUP BY 3\nORDER BY metric DESC;",
           "refId": "A",
           "sql": {
             "columns": [
@@ -573,14 +574,15 @@
         }
       ],
       "title": "AC/DC - Energy Used",
-      "type": "piechart"
+      "type": "piechart",
+      "description": "Positive recorded charger input, grouped by charger hardware evidence. Battery energy is never substituted for missing input."
     },
     {
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "TeslaMate"
       },
-      "description": "This dashboard is meant to have a look of the Battery health based on the data logged in XpengMate. So, the more data you have logged from your brand new car the better.\n\n**Degradation** is just an estimated value to have a reference, measured on **usable battery level** of every charging session with enough kWh added (in order to avoid dirty data from the sample), calculated according to the rated efficiency of the car.",
+      "description": "Estimated loss relative to configured usable capacity when new. Unavailable without a current estimate and that reference.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -636,7 +638,7 @@
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [],
-          "fields": "/^greatest$/",
+          "fields": "/^Degradation$/",
           "values": false
         },
         "segmentCount": 1,
@@ -658,7 +660,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT GREATEST(0, 100.0 - (('$aux'::json ->> 'CurrentCapacity')::float * 100.0 / CASE WHEN $custom_kwh_new > 0 THEN $custom_kwh_new ELSE ('$aux'::json ->> 'MaxCapacity')::float END))\n\n",
+          "rawSql": "SELECT 100 - (CASE WHEN ('$aux'::json ->> 'UsableNew')::numeric > 0 AND ('$aux'::json ->> 'CurrentCapacity')::numeric IS NOT NULL THEN LEAST(100,100 * ('$aux'::json ->> 'CurrentCapacity')::numeric / ('$aux'::json ->> 'UsableNew')::numeric) END) AS \"Degradation\"",
           "refId": "A",
           "sql": {
             "columns": [
@@ -759,7 +761,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT  \n  LEAST(100, (100 - GREATEST(0, 100.0 - (('$aux'::json ->> 'CurrentCapacity')::float * 100.0 / CASE WHEN $custom_kwh_new > 0 THEN $custom_kwh_new ELSE ('$aux'::json ->> 'MaxCapacity')::float END)))) as \"Battery Health (%)\"\n  \n",
+          "rawSql": "SELECT CASE WHEN ('$aux'::json ->> 'UsableNew')::numeric > 0 AND ('$aux'::json ->> 'CurrentCapacity')::numeric IS NOT NULL THEN LEAST(100,100 * ('$aux'::json ->> 'CurrentCapacity')::numeric / ('$aux'::json ->> 'UsableNew')::numeric) END AS \"Battery Health (%)\"",
           "refId": "A",
           "sql": {
             "columns": [
@@ -788,7 +790,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "TeslaMate"
       },
-      "description": "\"# of Charging cycles\" is estimated by dividing the whole energy added to the battery by the battery capacity when new.\n\n\"Charging Efficiency\" is estimated on the difference between energy used from the charger and energy added to the battery.",
+      "description": "Count covers all closed sessions. Added is signed net pack energy with full measured coverage; used is recorded charger input. Cycles estimate positive pack throughput against configured usable capacity when new. Efficiency uses only paired complete pack and input measurements from the same sessions. Totals can cover different sets of sessions.",
       "fieldConfig": {
         "defaults": {
           "mappings": [],
@@ -888,7 +890,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\r\n\tCOUNT(*) AS \"# of Charges\"\r\nFROM\r\n\tcharging_processes\r\nWHERE\r\n\tcar_id = $car_id AND charge_energy_added > 0.01\r\n\t",
+          "rawSql": "SELECT COUNT(*) AS \"# of Charges\" FROM charging_processes WHERE car_id = $car_id AND end_date IS NOT NULL",
           "refId": "# of Charges",
           "sql": {
             "columns": [
@@ -916,7 +918,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n\tfloor(sum(charge_energy_added) / CASE WHEN $custom_kwh_new > 0 THEN $custom_kwh_new ELSE ('$aux'::json ->> 'MaxCapacity')::float END) AS \"# of Charging cycles\"\nFROM charging_processes WHERE car_id = $car_id AND charge_energy_added > 0.01",
+          "rawSql": "SELECT FLOOR(SUM(v.pack_observed_kwh) / NULLIF(('$aux'::json ->> 'UsableNew')::numeric,0)) AS \"# of Charging cycles\"\nFROM charging_processes cp JOIN xpengmate_export_charge_coverage v ON v.charging_process_id = cp.id\nWHERE cp.car_id = $car_id AND v.duration_s = EXTRACT(EPOCH FROM cp.end_date - cp.start_date)\n    AND v.duration_s > 0 AND v.pack_s = v.duration_s\n    AND v.pack_observed_kwh > '-Infinity'::numeric AND v.pack_observed_kwh < 'Infinity'::numeric\n    AND v.pack_observed_kwh = cp.charge_energy_added AND v.pack_observed_kwh >= 0",
           "refId": "# of Charging cycles",
           "sql": {
             "columns": [
@@ -944,7 +946,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n\tsum(charge_energy_added) as \"Total Energy added\"\nFROM\n\tcharging_processes\nWHERE\n\tcar_id = $car_id AND charge_energy_added > 0.01",
+          "rawSql": "SELECT SUM(v.pack_observed_kwh) AS \"Total Energy added\"\nFROM charging_processes cp JOIN xpengmate_export_charge_coverage v ON v.charging_process_id = cp.id\nWHERE cp.car_id = $car_id AND v.duration_s = EXTRACT(EPOCH FROM cp.end_date - cp.start_date)\n    AND v.duration_s > 0 AND v.pack_s = v.duration_s\n    AND v.pack_observed_kwh > '-Infinity'::numeric AND v.pack_observed_kwh < 'Infinity'::numeric\n    AND v.pack_observed_kwh = cp.charge_energy_added",
           "refId": "Total Energy added",
           "sql": {
             "columns": [
@@ -972,7 +974,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\r\n\tSUM(greatest(charge_energy_added, charge_energy_used)) AS \"Total Energy used\"\r\nFROM\r\n\tcharging_processes\r\nWHERE\r\n\tcar_id = $car_id AND charge_energy_added > 0.01\r\n",
+          "rawSql": "SELECT SUM(charge_energy_used) AS \"Total Energy used\" FROM charging_processes\nWHERE car_id = $car_id AND end_date IS NOT NULL AND charge_energy_used >= 0",
           "refId": "Total Energy used",
           "sql": {
             "columns": [
@@ -1000,7 +1002,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\r\n\tSUM(charge_energy_added) / SUM(greatest(charge_energy_added, charge_energy_used)) AS \"Charging Efficiency\"\r\nFROM\r\n\tcharging_processes\r\nWHERE\r\n\tcar_id = $car_id AND charge_energy_added > 0.01\r\n",
+          "rawSql": "SELECT SUM(v.pack_observed_kwh) / NULLIF(SUM(v.input_observed_kwh),0) AS \"Charging Efficiency\"\nFROM charging_processes cp JOIN xpengmate_export_charge_coverage v ON v.charging_process_id = cp.id\nWHERE cp.car_id = $car_id AND v.duration_s = EXTRACT(EPOCH FROM cp.end_date - cp.start_date)\n    AND v.duration_s > 0 AND v.pack_s = v.duration_s\n    AND v.pack_observed_kwh > '-Infinity'::numeric AND v.pack_observed_kwh < 'Infinity'::numeric\n    AND v.pack_observed_kwh = cp.charge_energy_added\n  AND v.input_s = v.duration_s AND v.input_observed_kwh = cp.charge_energy_used\n  AND v.pack_observed_kwh >= 0 AND v.input_observed_kwh > 0",
           "refId": "Charging Efficiency",
           "sql": {
             "columns": [
@@ -1094,7 +1096,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT * FROM ((SELECT usable_battery_level, date\r\nFROM positions\r\nWHERE car_id = $car_id AND ideal_battery_range_km IS NOT NULL AND usable_battery_level IS NOT NULL\r\nORDER BY date DESC\r\nLIMIT 1)\r\nUNION ALL\r\n(SELECT c.usable_battery_level, date\r\nFROM charges c\r\nJOIN charging_processes p ON p.id = c.charging_process_id\r\nWHERE p.car_id = $car_id AND c.usable_battery_level IS NOT NULL\r\nORDER BY date DESC\r\nLIMIT 1)) AS last_usable_battery_level ORDER BY date DESC LIMIT 1",
+          "rawSql": "SELECT usable_battery_level, date FROM (\n  (SELECT usable_battery_level,date,id,1 AS source FROM positions\n   WHERE car_id = $car_id AND usable_battery_level IS NOT NULL AND usable_battery_level BETWEEN 0 AND 100\n   ORDER BY date DESC, id DESC LIMIT 1)\n  UNION ALL\n  (SELECT c.usable_battery_level,c.date,c.id,2 AS source FROM charges c\n   JOIN charging_processes cp ON cp.id = c.charging_process_id\n   WHERE cp.car_id = $car_id AND c.usable_battery_level BETWEEN 0 AND 100\n     AND c.date >= cp.start_date AND (cp.end_date IS NULL OR c.date <= cp.end_date)\n   ORDER BY c.date DESC, c.id DESC LIMIT 1)\n) AS observations ORDER BY date DESC, source, id DESC LIMIT 1",
           "refId": "SOC",
           "sql": {
             "columns": [
@@ -1187,7 +1189,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "TeslaMate"
       },
-      "description": "This is the Derived Rated Efficiency that XpengMate calculates based on battery charges. \nThis information can be seen in more detail on the \"Efficiency\" dashboard.",
+      "description": "Verified standardized rated efficiency only. XPeng’s estimated driving range is not a rated-efficiency observation.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1266,7 +1268,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT ('$aux'::json ->> 'RatedEfficiency')::float * 10 / convert_km(1, '$length_unit') AS efficiency_$length_unit",
+          "rawSql": "SELECT ('$aux'::json ->> 'RatedKwhPerKm')::numeric * 1000 / convert_km(1, '$length_unit') AS efficiency_$length_unit",
           "refId": "Logged",
           "sql": {
             "columns": [
@@ -1371,7 +1373,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT * FROM ((SELECT usable_battery_level * ('$aux'::json ->> 'CurrentCapacity')::float / 100 as kWh, date, ('$aux'::json ->> 'CurrentCapacity')::float as Total\nFROM positions\nWHERE car_id = $car_id AND ideal_battery_range_km IS NOT NULL AND usable_battery_level IS NOT NULL\nORDER BY date DESC\nLIMIT 1)\nUNION ALL\n(SELECT c.usable_battery_level * ('$aux'::json ->> 'CurrentCapacity')::float / 100 as kWh, date, ('$aux'::json ->> 'CurrentCapacity')::float as Total\nFROM charges c\nJOIN charging_processes p ON p.id = c.charging_process_id\nWHERE p.car_id = $car_id  AND c.usable_battery_level IS NOT NULL\nORDER BY date DESC\nLIMIT 1)) AS last_usable_battery_level ORDER BY date DESC LIMIT 1",
+          "rawSql": "SELECT usable_battery_level * ('$aux'::json ->> 'CurrentCapacity')::numeric / 100 AS kWh, date, ('$aux'::json ->> 'CurrentCapacity')::numeric AS Total\nFROM (\nSELECT usable_battery_level, date FROM (\n  (SELECT usable_battery_level,date,id,1 AS source FROM positions\n   WHERE car_id = $car_id AND usable_battery_level IS NOT NULL AND usable_battery_level BETWEEN 0 AND 100\n   ORDER BY date DESC, id DESC LIMIT 1)\n  UNION ALL\n  (SELECT c.usable_battery_level,c.date,c.id,2 AS source FROM charges c\n   JOIN charging_processes cp ON cp.id = c.charging_process_id\n   WHERE cp.car_id = $car_id AND c.usable_battery_level BETWEEN 0 AND 100\n     AND c.date >= cp.start_date AND (cp.end_date IS NULL OR c.date <= cp.end_date)\n   ORDER BY c.date DESC, c.id DESC LIMIT 1)\n) AS observations ORDER BY date DESC, source, id DESC LIMIT 1\n) AS latest_soc",
           "refId": "A",
           "sql": {
             "columns": [
@@ -1393,7 +1395,8 @@
         }
       ],
       "title": "Current Stored Energy",
-      "type": "bargauge"
+      "type": "bargauge",
+      "description": "Estimated from the latest available usable SOC and the qualified current usable-capacity estimate; not a stored-energy meter."
     },
     {
       "datasource": {
@@ -1575,7 +1578,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  convert_km(AVG(p.odometer)::numeric, '$length_unit') AS \"Odometer\",\n  ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (\n    ORDER BY cp.charge_energy_added / NULLIF((cp.end_battery_level - cp.start_battery_level) / 100.0, 0)\n  )::numeric, 1) AS \"kWh\",\n  to_char(timezone('$__timezone', timezone('UTC', cp.end_date)), 'YYYY-MM-dd') AS \"Date\"\nFROM charging_processes cp\n  LEFT JOIN positions p ON p.id = cp.position_id\nWHERE cp.car_id = $car_id\n  AND cp.end_date IS NOT NULL\n  AND cp.end_battery_level - cp.start_battery_level >= 10\n  AND cp.charge_energy_added > 2\nGROUP BY 3",
+          "rawSql": "WITH eligible AS (\n  SELECT cp.id,cp.car_id,cp.position_id,cp.start_date,cp.end_date,\n         timezone('$__timezone', timezone('UTC',cp.end_date)) AS local_date,\n         100 * v.pack_observed_kwh / (cp.end_battery_level-cp.start_battery_level) AS capacity\n  FROM charging_processes cp\n  JOIN xpengmate_export_charge_coverage v ON v.charging_process_id = cp.id\n  WHERE cp.car_id = $car_id AND v.duration_s = EXTRACT(EPOCH FROM cp.end_date - cp.start_date)\n    AND v.duration_s > 0 AND v.pack_s = v.duration_s\n    AND v.pack_observed_kwh > '-Infinity'::numeric AND v.pack_observed_kwh < 'Infinity'::numeric\n    AND v.pack_observed_kwh = cp.charge_energy_added\n    AND v.pack_observed_kwh > 1\n    AND cp.start_battery_level BETWEEN 0 AND 100 AND cp.end_battery_level BETWEEN 0 AND 100\n    AND cp.end_battery_level - cp.start_battery_level >= 5\n    -- Export SOC summaries can carry the nearest interior observation when an edge is missing.\n    -- Require matching, unambiguous readings at both actual edges, independent of the summary.\n    AND EXISTS (\n      SELECT 1 FROM positions edge\n      WHERE edge.car_id = cp.car_id AND edge.date IN (cp.start_date, cp.end_date)\n        AND edge.battery_level IS NOT NULL\n      HAVING COUNT(DISTINCT edge.date) = 2\n        AND BOOL_AND(edge.battery_level = CASE WHEN edge.date = cp.start_date\n                      THEN cp.start_battery_level ELSE cp.end_battery_level END)\n    )\n    AND cp.end_battery_level - cp.start_battery_level >= 10 AND v.pack_observed_kwh > 2\n), bins AS (\n  SELECT to_char(local_date,'YYYY-MM-DD') AS \"Date\",\n         convert_km(AVG(p.odometer)::numeric,'$length_unit') AS odometer,\n         percentile_cont(0.5) WITHIN GROUP (ORDER BY e.capacity)::numeric AS capacity\n  FROM eligible e JOIN positions p ON p.id=e.position_id AND p.car_id=e.car_id\n    AND p.date BETWEEN e.start_date AND e.end_date AND p.odometer >= 0\n  GROUP BY 1\n)\nSELECT odometer AS \"Odometer\", round(capacity,1) AS \"kWh\",\n       capacity * 100 / NULLIF(('$aux'::json ->> 'UsableNew')::numeric,0) AS \"% of Usable (new)\", \"Date\"\nFROM bins ORDER BY \"Date\"",
           "refId": "Projected Range",
           "sql": {
             "columns": [
@@ -1603,7 +1606,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  ROUND(MIN(convert_km(p.odometer::numeric, '$length_unit')), 0) AS \"Odometer\",\n  ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (\n    ORDER BY cp.charge_energy_added / NULLIF((cp.end_battery_level - cp.start_battery_level) / 100.0, 0)\n  )::numeric, 1) AS \"kWh\",\n  to_char(timezone('$__timezone', timezone('UTC', cp.end_date)), 'YYYYMM') ||\n    CASE WHEN to_char(timezone('$__timezone', timezone('UTC', cp.end_date)), 'DD')::int <= 15 THEN '1' ELSE '2' END AS Title\nFROM charging_processes cp\n  LEFT JOIN positions p ON p.id = cp.position_id\nWHERE cp.car_id = $car_id\n  AND cp.end_date IS NOT NULL\n  AND cp.end_battery_level - cp.start_battery_level >= 10\n  AND cp.charge_energy_added > 2\nGROUP BY 3",
+          "rawSql": "WITH eligible AS (\n  SELECT cp.id,cp.car_id,cp.position_id,cp.start_date,cp.end_date,\n         timezone('$__timezone', timezone('UTC',cp.end_date)) AS local_date,\n         100 * v.pack_observed_kwh / (cp.end_battery_level-cp.start_battery_level) AS capacity\n  FROM charging_processes cp\n  JOIN xpengmate_export_charge_coverage v ON v.charging_process_id = cp.id\n  WHERE cp.car_id = $car_id AND v.duration_s = EXTRACT(EPOCH FROM cp.end_date - cp.start_date)\n    AND v.duration_s > 0 AND v.pack_s = v.duration_s\n    AND v.pack_observed_kwh > '-Infinity'::numeric AND v.pack_observed_kwh < 'Infinity'::numeric\n    AND v.pack_observed_kwh = cp.charge_energy_added\n    AND v.pack_observed_kwh > 1\n    AND cp.start_battery_level BETWEEN 0 AND 100 AND cp.end_battery_level BETWEEN 0 AND 100\n    AND cp.end_battery_level - cp.start_battery_level >= 5\n    -- Export SOC summaries can carry the nearest interior observation when an edge is missing.\n    -- Require matching, unambiguous readings at both actual edges, independent of the summary.\n    AND EXISTS (\n      SELECT 1 FROM positions edge\n      WHERE edge.car_id = cp.car_id AND edge.date IN (cp.start_date, cp.end_date)\n        AND edge.battery_level IS NOT NULL\n      HAVING COUNT(DISTINCT edge.date) = 2\n        AND BOOL_AND(edge.battery_level = CASE WHEN edge.date = cp.start_date\n                      THEN cp.start_battery_level ELSE cp.end_battery_level END)\n    )\n    AND cp.end_battery_level - cp.start_battery_level >= 10 AND v.pack_observed_kwh > 2\n), bins AS (\n  SELECT to_char(local_date,'YYYYMM') || CASE WHEN extract(day FROM local_date) <= 15 THEN '1' ELSE '2' END AS \"Title\",\n         convert_km(MIN(p.odometer)::numeric,'$length_unit') AS odometer,\n         percentile_cont(0.5) WITHIN GROUP (ORDER BY e.capacity)::numeric AS capacity\n  FROM eligible e JOIN positions p ON p.id=e.position_id AND p.car_id=e.car_id\n    AND p.date BETWEEN e.start_date AND e.end_date AND p.odometer >= 0\n  GROUP BY 1\n)\nSELECT odometer AS \"Odometer\", round(capacity,1) AS \"kWh\",\n       capacity * 100 / NULLIF(('$aux'::json ->> 'UsableNew')::numeric,0) AS \"% of Usable (new)\", \"Title\"\nFROM bins ORDER BY \"Title\"",
           "refId": "Median",
           "sql": {
             "columns": [
@@ -1626,7 +1629,7 @@
       ],
       "title": "Battery Capacity by Mileage",
       "type": "xychart",
-      "description": "Capacity per charging session: energy added to the pack / SOC increase, median per day (sessions with a 10%+ rise, so the estimate is not dominated by rounding)."
+      "description": "Median estimated usable capacity in daily and half-month bins, using qualifying pack measurements with at least 10 SOC points, over 2 kWh, and a same-car in-session odometer. The percentage uses the configured usable capacity when new."
     }
   ],
   "preload": false,
@@ -1711,52 +1714,17 @@
           "type": "grafana-postgresql-datasource",
           "uid": "TeslaMate"
         },
-        "definition": "WITH Aux as (\n    SELECT \n        car_id,\n        COALESCE(derived_efficiency, car_efficiency) AS efficiency\n    FROM (\n        SELECT\n            ROUND((charge_energy_added / NULLIF(end_rated_range_km - start_rated_range_km, 0))::numeric, 3) * 100 AS derived_efficiency,\n            COUNT(*) as count,\n            cars.id as car_id,\n            cars.efficiency * 100 AS car_efficiency\n        FROM cars\n            LEFT JOIN charging_processes ON\n                cars.id = charging_processes.car_id \n                AND duration_min > 10\n                AND end_battery_level <= 95\n                AND start_rated_range_km IS NOT NULL\n                AND end_rated_range_km IS NOT NULL\n                AND charge_energy_added > 0\n        WHERE cars.id = $car_id\n        GROUP BY 1, 3, 4\n        ORDER BY 2 DESC\n        LIMIT 1\n    ) AS Efficiency\n),\n\nCurrentCapacity AS (\n    SELECT\n        AVG(Capacity) AS Capacity\n    FROM (\n        SELECT \n            c.rated_battery_range_km * aux.efficiency / c.usable_battery_level AS Capacity\n        FROM charging_processes cp\n            INNER JOIN charges c ON c.charging_process_id = cp.id \n            INNER JOIN aux ON cp.car_id = aux.car_id\n        WHERE\n            cp.car_id = $car_id\n            AND cp.end_date IS NOT NULL\n            AND cp.charge_energy_added >= aux.efficiency\n            AND c.usable_battery_level > 0\n        ORDER BY cp.end_date DESC, c.date desc\n        LIMIT 100\n    ) AS lastCharges\n),\n\nMaxCapacity AS (\n    SELECT \n        MAX(c.rated_battery_range_km * aux.efficiency / c.usable_battery_level) AS Capacity\n    FROM charging_processes cp\n        INNER JOIN (\n            SELECT\n                charging_process_id,\n                MAX(date) as date FROM charges WHERE usable_battery_level > 0 GROUP BY charging_process_id\n        ) AS gcharges ON\n            cp.id = gcharges.charging_process_id\n        INNER JOIN charges c ON\n            c.charging_process_id = cp.id\n            AND c.date = gcharges.date\n        INNER JOIN aux ON cp.car_id = aux.car_id\n    WHERE\n        cp.car_id = $car_id\n        AND cp.end_date IS NOT NULL\n        AND cp.charge_energy_added >= aux.efficiency\n),\n\nCurrentRange AS (\n    SELECT\n        (range * 100.0 / usable_battery_level) AS range\n    FROM (\n        (\n            SELECT\n                date,\n                ${preferred_range}_battery_range_km AS range,\n                usable_battery_level AS usable_battery_level\n            FROM positions\n            WHERE\n                car_id = $car_id\n                AND ideal_battery_range_km IS NOT NULL\n                AND usable_battery_level > 0 \n            ORDER BY date DESC\n            LIMIT 1\n        )\n        UNION ALL\n        (\n            SELECT date,\n                ${preferred_range}_battery_range_km AS range,\n                usable_battery_level as usable_battery_level\n            FROM charges c\n                INNER JOIN charging_processes p ON p.id = c.charging_process_id\n            WHERE\n                p.car_id = $car_id\n                AND usable_battery_level > 0\n            ORDER BY date DESC\n            LIMIT 1\n        )\n    ) AS data\n    ORDER BY date DESC\n    LIMIT 1\n),\n\nMaxRange AS (\n    SELECT\n        floor(extract(epoch from date)/86400)*86400 AS time,\n        CASE\n            WHEN sum(usable_battery_level) = 0 THEN sum(${preferred_range}_battery_range_km) * 100\n            ELSE sum(${preferred_range}_battery_range_km) / sum(usable_battery_level) * 100\n        END AS range\n    FROM (\n        SELECT\n            battery_level,\n            usable_battery_level,\n            date,\n            ${preferred_range}_battery_range_km\n        FROM charges c \n            INNER JOIN charging_processes p ON p.id = c.charging_process_id \n        WHERE\n            p.car_id = $car_id\n            AND usable_battery_level IS NOT NULL\n    ) AS data\n    GROUP BY 1\n    ORDER BY 2 DESC\n    LIMIT 1\n),\n\nBase AS (\n    SELECT NULL\n)\n\nSELECT\n    json_build_object(\n        'MaxRange', convert_km(MaxRange.range,'$length_unit'),\n        'CurrentRange', convert_km(CurrentRange.range,'$length_unit'),\n        'MaxCapacity', MaxCapacity.Capacity,\n        'CurrentCapacity', CASE WHEN CurrentCapacity.Capacity IS NULL THEN 1 ELSE CurrentCapacity.Capacity END,\n        'RatedEfficiency', aux.efficiency\n    ) #>> '{}'\nFROM Base\n    LEFT JOIN MaxRange ON true\n    LEFT JOIN CurrentRange ON true\n    LEFT JOIN Aux ON true\n    LEFT JOIN MaxCapacity ON true\n    LEFT JOIN CurrentCapacity ON true",
+        "definition": "WITH recent_pack AS (\n  SELECT cp.end_battery_level - cp.start_battery_level AS gain, v.pack_observed_kwh AS net\n  FROM charging_processes cp\n  JOIN xpengmate_export_charge_coverage v ON v.charging_process_id = cp.id\n  WHERE cp.car_id = $car_id AND v.duration_s = EXTRACT(EPOCH FROM cp.end_date - cp.start_date)\n    AND v.duration_s > 0 AND v.pack_s = v.duration_s\n    AND v.pack_observed_kwh > '-Infinity'::numeric AND v.pack_observed_kwh < 'Infinity'::numeric\n    AND v.pack_observed_kwh = cp.charge_energy_added\n    AND v.pack_observed_kwh > 1\n    AND cp.start_battery_level BETWEEN 0 AND 100 AND cp.end_battery_level BETWEEN 0 AND 100\n    AND cp.end_battery_level - cp.start_battery_level >= 5\n    -- Export SOC summaries can carry the nearest interior observation when an edge is missing.\n    -- Require matching, unambiguous readings at both actual edges, independent of the summary.\n    AND EXISTS (\n      SELECT 1 FROM positions edge\n      WHERE edge.car_id = cp.car_id AND edge.date IN (cp.start_date, cp.end_date)\n        AND edge.battery_level IS NOT NULL\n      HAVING COUNT(DISTINCT edge.date) = 2\n        AND BOOL_AND(edge.battery_level = CASE WHEN edge.date = cp.start_date\n                      THEN cp.start_battery_level ELSE cp.end_battery_level END)\n    )\n  ORDER BY cp.end_date DESC, cp.id DESC LIMIT 10\n), verified_standard AS (\n  -- Current XPeng records do not identify standardized ranges or rated efficiency.\n  -- Unverified legacy aliases, including one merely named 'rated', must not enter this source.\n  SELECT NULL::int AS car_id, NULL::int AS session_id, NULL::timestamp AS sampled_at,\n         NULL::numeric AS rated_km, NULL::numeric AS ideal_km, NULL::numeric AS usable_soc,\n         NULL::numeric AS kwh_per_rated_km WHERE FALSE\n), standard_sessions AS (\n  SELECT DISTINCT ON (cp.id) cp.id, cp.end_date, s.rated_km * 100 / s.usable_soc AS full_rated_km,\n         CASE WHEN s.ideal_km > 0 AND s.ideal_km < 'Infinity'::numeric THEN s.ideal_km / s.rated_km END AS ideal_per_rated,\n         s.kwh_per_rated_km AS eff\n  FROM charging_processes cp JOIN verified_standard s ON (s.car_id,s.session_id) = (cp.car_id,cp.id)\n  WHERE cp.car_id = $car_id AND s.sampled_at BETWEEN cp.start_date AND cp.end_date\n    AND s.rated_km > 0 AND s.rated_km < 'Infinity'::numeric AND s.usable_soc > 0 AND s.usable_soc <= 100\n    AND s.kwh_per_rated_km > 0 AND s.kwh_per_rated_km < 'Infinity'::numeric\n    AND cp.charge_energy_added >= 100 * s.kwh_per_rated_km AND cp.charge_energy_added < 'Infinity'::numeric\n    AND NOT EXISTS (SELECT 1 FROM verified_standard other\n      WHERE (other.car_id,other.session_id,other.sampled_at) = (s.car_id,s.session_id,s.sampled_at)\n        AND (other.rated_km,other.ideal_km,other.usable_soc,other.kwh_per_rated_km)\n            IS DISTINCT FROM (s.rated_km,s.ideal_km,s.usable_soc,s.kwh_per_rated_km))\n  ORDER BY cp.id, s.sampled_at DESC\n), last_standard AS (\n  SELECT * FROM standard_sessions ORDER BY end_date DESC, id DESC LIMIT 10\n), latest AS (\n  SELECT * FROM last_standard ORDER BY end_date DESC, id DESC LIMIT 1\n)\nSELECT json_build_object(\n  'UsableNew', cs.usable_kwh_new,\n  'CurrentCapacity', COALESCE((SELECT SUM(net) * 100 / NULLIF(SUM(gain),0) FROM recent_pack),\n                               (SELECT AVG(full_rated_km * eff) FROM last_standard)),\n  'EstimatedMax', (SELECT MAX(full_rated_km * eff) FROM standard_sessions),\n  'RatedFullKm', latest.full_rated_km, 'IdealPerRated', latest.ideal_per_rated, 'RatedKwhPerKm', latest.eff\n) #>> '{}'\nFROM cars JOIN car_settings cs ON cs.id = cars.settings_id LEFT JOIN latest ON true\nWHERE cars.id = $car_id",
         "hide": 2,
         "includeAll": false,
         "name": "aux",
         "options": [],
-        "query": "WITH Aux as (\n    SELECT \n        car_id,\n        COALESCE(car_efficiency, derived_efficiency) AS efficiency\n    FROM (\n        SELECT\n            ROUND((charge_energy_added / NULLIF(end_rated_range_km - start_rated_range_km, 0))::numeric, 3) * 100 AS derived_efficiency,\n            COUNT(*) as count,\n            cars.id as car_id,\n            cars.efficiency * 100 AS car_efficiency\n        FROM cars\n            LEFT JOIN charging_processes ON\n                cars.id = charging_processes.car_id \n                AND duration_min > 10\n                AND end_battery_level <= 95\n                AND start_rated_range_km IS NOT NULL\n                AND end_rated_range_km IS NOT NULL\n                AND charge_energy_added > 0\n        WHERE cars.id = $car_id\n        GROUP BY 1, 3, 4\n        ORDER BY 2 DESC\n        LIMIT 1\n    ) AS Efficiency\n),\n\nCurrentCapacity AS (\n    -- Direct estimate: energy that reached the pack divided by the state-of-charge\n    -- increase it produced. The XPENG export has no capacity sensor, so this is\n    -- the number the car can actually be checked against.\n    SELECT\n        sum(charge_energy_added) / NULLIF(sum((end_battery_level - start_battery_level) / 100.0), 0) AS Capacity\n    FROM (\n        SELECT charge_energy_added, end_battery_level, start_battery_level\n        FROM charging_processes\n        WHERE car_id = $car_id\n          AND end_date IS NOT NULL\n          AND end_battery_level > start_battery_level\n          AND end_battery_level - start_battery_level >= 5\n          AND charge_energy_added > 1\n        ORDER BY end_date DESC\n        LIMIT 100\n    ) AS recent\n),\n\nMaxCapacity AS (\n    -- Median of the same estimate; used only when the custom \"when new\"\n    -- capacity is left at 0.\n    SELECT\n        percentile_cont(0.5) WITHIN GROUP (\n            ORDER BY charge_energy_added / NULLIF((end_battery_level - start_battery_level) / 100.0, 0)\n        ) AS Capacity\n    FROM charging_processes\n    WHERE car_id = $car_id\n      AND end_date IS NOT NULL\n      AND end_battery_level > start_battery_level\n      AND end_battery_level - start_battery_level >= 5\n      AND charge_energy_added > 1\n),\n\nCurrentRange AS (\n    SELECT\n        (range * 100.0 / usable_battery_level) AS range\n    FROM (\n        (\n            SELECT\n                date,\n                ${preferred_range}_battery_range_km AS range,\n                usable_battery_level AS usable_battery_level\n            FROM positions\n            WHERE\n                car_id = $car_id\n                AND ideal_battery_range_km IS NOT NULL\n                AND usable_battery_level > 0 \n            ORDER BY date DESC\n            LIMIT 1\n        )\n        UNION ALL\n        (\n            SELECT date,\n                ${preferred_range}_battery_range_km AS range,\n                usable_battery_level as usable_battery_level\n            FROM charges c\n                INNER JOIN charging_processes p ON p.id = c.charging_process_id\n            WHERE\n                p.car_id = $car_id\n                AND usable_battery_level > 0\n            ORDER BY date DESC\n            LIMIT 1\n        )\n    ) AS data\n    ORDER BY date DESC\n    LIMIT 1\n),\n\nMaxRange AS (\n    SELECT\n        floor(extract(epoch from date)/86400)*86400 AS time,\n        CASE\n            WHEN sum(usable_battery_level) = 0 THEN sum(${preferred_range}_battery_range_km) * 100\n            ELSE sum(${preferred_range}_battery_range_km) / sum(usable_battery_level) * 100\n        END AS range\n    FROM (\n        SELECT\n            battery_level,\n            usable_battery_level,\n            date,\n            ${preferred_range}_battery_range_km\n        FROM charges c \n            INNER JOIN charging_processes p ON p.id = c.charging_process_id \n        WHERE\n            p.car_id = $car_id\n            AND usable_battery_level IS NOT NULL\n    ) AS data\n    GROUP BY 1\n    ORDER BY 2 DESC\n    LIMIT 1\n),\n\nBase AS (\n    SELECT NULL\n)\n\nSELECT\n    json_build_object(\n        'MaxRange', convert_km(MaxRange.range,'$length_unit'),\n        'CurrentRange', convert_km(CurrentRange.range,'$length_unit'),\n        'MaxCapacity', MaxCapacity.Capacity,\n        'CurrentCapacity', CASE WHEN CurrentCapacity.Capacity IS NULL THEN 1 ELSE CurrentCapacity.Capacity END,\n        'RatedEfficiency', aux.efficiency\n    ) #>> '{}'\nFROM Base\n    LEFT JOIN MaxRange ON true\n    LEFT JOIN CurrentRange ON true\n    LEFT JOIN Aux ON true\n    LEFT JOIN MaxCapacity ON true\n    LEFT JOIN CurrentCapacity ON true",
+        "query": "WITH recent_pack AS (\n  SELECT cp.end_battery_level - cp.start_battery_level AS gain, v.pack_observed_kwh AS net\n  FROM charging_processes cp\n  JOIN xpengmate_export_charge_coverage v ON v.charging_process_id = cp.id\n  WHERE cp.car_id = $car_id AND v.duration_s = EXTRACT(EPOCH FROM cp.end_date - cp.start_date)\n    AND v.duration_s > 0 AND v.pack_s = v.duration_s\n    AND v.pack_observed_kwh > '-Infinity'::numeric AND v.pack_observed_kwh < 'Infinity'::numeric\n    AND v.pack_observed_kwh = cp.charge_energy_added\n    AND v.pack_observed_kwh > 1\n    AND cp.start_battery_level BETWEEN 0 AND 100 AND cp.end_battery_level BETWEEN 0 AND 100\n    AND cp.end_battery_level - cp.start_battery_level >= 5\n    -- Export SOC summaries can carry the nearest interior observation when an edge is missing.\n    -- Require matching, unambiguous readings at both actual edges, independent of the summary.\n    AND EXISTS (\n      SELECT 1 FROM positions edge\n      WHERE edge.car_id = cp.car_id AND edge.date IN (cp.start_date, cp.end_date)\n        AND edge.battery_level IS NOT NULL\n      HAVING COUNT(DISTINCT edge.date) = 2\n        AND BOOL_AND(edge.battery_level = CASE WHEN edge.date = cp.start_date\n                      THEN cp.start_battery_level ELSE cp.end_battery_level END)\n    )\n  ORDER BY cp.end_date DESC, cp.id DESC LIMIT 10\n), verified_standard AS (\n  -- Current XPeng records do not identify standardized ranges or rated efficiency.\n  -- Unverified legacy aliases, including one merely named 'rated', must not enter this source.\n  SELECT NULL::int AS car_id, NULL::int AS session_id, NULL::timestamp AS sampled_at,\n         NULL::numeric AS rated_km, NULL::numeric AS ideal_km, NULL::numeric AS usable_soc,\n         NULL::numeric AS kwh_per_rated_km WHERE FALSE\n), standard_sessions AS (\n  SELECT DISTINCT ON (cp.id) cp.id, cp.end_date, s.rated_km * 100 / s.usable_soc AS full_rated_km,\n         CASE WHEN s.ideal_km > 0 AND s.ideal_km < 'Infinity'::numeric THEN s.ideal_km / s.rated_km END AS ideal_per_rated,\n         s.kwh_per_rated_km AS eff\n  FROM charging_processes cp JOIN verified_standard s ON (s.car_id,s.session_id) = (cp.car_id,cp.id)\n  WHERE cp.car_id = $car_id AND s.sampled_at BETWEEN cp.start_date AND cp.end_date\n    AND s.rated_km > 0 AND s.rated_km < 'Infinity'::numeric AND s.usable_soc > 0 AND s.usable_soc <= 100\n    AND s.kwh_per_rated_km > 0 AND s.kwh_per_rated_km < 'Infinity'::numeric\n    AND cp.charge_energy_added >= 100 * s.kwh_per_rated_km AND cp.charge_energy_added < 'Infinity'::numeric\n    AND NOT EXISTS (SELECT 1 FROM verified_standard other\n      WHERE (other.car_id,other.session_id,other.sampled_at) = (s.car_id,s.session_id,s.sampled_at)\n        AND (other.rated_km,other.ideal_km,other.usable_soc,other.kwh_per_rated_km)\n            IS DISTINCT FROM (s.rated_km,s.ideal_km,s.usable_soc,s.kwh_per_rated_km))\n  ORDER BY cp.id, s.sampled_at DESC\n), last_standard AS (\n  SELECT * FROM standard_sessions ORDER BY end_date DESC, id DESC LIMIT 10\n), latest AS (\n  SELECT * FROM last_standard ORDER BY end_date DESC, id DESC LIMIT 1\n)\nSELECT json_build_object(\n  'UsableNew', cs.usable_kwh_new,\n  'CurrentCapacity', COALESCE((SELECT SUM(net) * 100 / NULLIF(SUM(gain),0) FROM recent_pack),\n                               (SELECT AVG(full_rated_km * eff) FROM last_standard)),\n  'EstimatedMax', (SELECT MAX(full_rated_km * eff) FROM standard_sessions),\n  'RatedFullKm', latest.full_rated_km, 'IdealPerRated', latest.ideal_per_rated, 'RatedKwhPerKm', latest.eff\n) #>> '{}'\nFROM cars JOIN car_settings cs ON cs.id = cars.settings_id LEFT JOIN latest ON true\nWHERE cars.id = $car_id",
         "refresh": 1,
         "regex": "",
         "regexApplyTo": "value",
-        "type": "query"
-      },
-      {
-        "current": {
-          "text": "87.5",
-          "value": "87.5"
-        },
-        "description": "Set the capacity of your car battery when it was new, in case you started using XpengMate after a while of having it. If not, leave it at 0, it will be calculated with the data that is logged in XpengMate",
-        "label": "Custom Battery Capacity (kWh) when new",
-        "name": "custom_kwh_new",
-        "options": [
-          {
-            "selected": true,
-            "text": "87.5",
-            "value": "87.5"
-          }
-        ],
-        "query": "87.5",
-        "type": "textbox"
-      },
-      {
-        "current": {
-          "text": "0",
-          "value": "0"
-        },
-        "description": "Set the max range to 100% of your car when it was new, in case you started using XpengMate after a while of having it. If not, leave it at 0, the degradation will be calculated with the data that is logged in XpengMate",
-        "label": "Custom Max Range when new",
-        "name": "custom_max_range",
-        "options": [
-          {
-            "selected": true,
-            "text": "0",
-            "value": "0"
-          }
-        ],
-        "query": "0",
-        "type": "textbox"
+        "type": "query",
+        "skipUrlSync": true
       }
     ]
   },
