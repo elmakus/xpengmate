@@ -279,9 +279,8 @@ def _stage(paths: list[str], verified_vin=None):
 def _ordered(db, source=None, report_conflict=None, *, bounds=None):
     where, params = ("", ()) if source is None else (" WHERE src=?", (source,))
     if bounds is not None:
-        if source is not None:
-            raise ValueError("window requires the combined stream")
-        where, params = " WHERE t BETWEEN ? AND ?", tuple(round(t*1_000_000) for t in bounds)
+        where += (" AND " if where else " WHERE ") + "t BETWEEN ? AND ?"
+        params += bounds
     sql = "SELECT t,dataset,src,part,line,payload FROM samples" + where + " ORDER BY t,dataset,src,part,line"
     previous, sample, conflicts = None, {}, set()
 
@@ -688,7 +687,7 @@ def parse_for_import(paths, *, report_conflict=None, verified_vin=None):
             _segment(path, _ordered(db, i)) for i, path in enumerate(paths)
         ]
         merged = MergedExport(whole.vin, whole.drives, whole.charges, whole.tyres, whole.online, files, whole.conflicts, whole.held)
-        yield merged, lambda lo, hi: _ordered(db, bounds=(lo, hi))
+        yield merged, lambda lo, hi: _ordered(db, bounds=(round(lo*1_000_000), round(hi*1_000_000)))
 
 
 def parse_files(paths: list[str], *, report_conflict=None) -> MergedExport:

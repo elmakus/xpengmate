@@ -547,11 +547,7 @@ class Importer:
         self.conn.commit()
 
     def enrich_from(self, paths: list[str]) -> None:
-        for path in paths:
-            try:
-                self.enriched += export_enrich.enrich(self.store, path)
-            except Exception:  # noqa: BLE001 - enrichment is additive
-                _LOGGER.warning("could not enrich from %s", path, exc_info=True)
+        self.enriched += export_enrich.enrich(self.store, paths)
 
     # -- finish -----------------------------------------------
 
