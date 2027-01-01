@@ -1339,25 +1339,25 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
     cond do
       not is_nil(inferred) ->
-        unless is_nil(drv), do: timeout_drive(drv, data)
-
         {first, position} = inferred
 
-        {:ok, %Log.ChargingProcess{charge_energy_added: added}} =
-          Repo.transaction(fn ->
-            {:ok, cproc} = open_charge(data, position, first)
+        result = Repo.transaction(fn ->
+          unless is_nil(drv), do: timeout_drive(drv, data)
+          {:ok, cproc} = open_charge(data, position, first)
+          :ok = insert_charge(cproc, first, data, required: true)
+          :ok = insert_charge(cproc, now, data, required: true)
+          {:ok, cproc} = finish_session(data, cproc, :complete_charging_process, [])
+          cproc
+        end)
 
-            :ok = insert_charge(cproc, first, data)
-            :ok = insert_charge(cproc, now, data)
-            {:ok, cproc} = finish_session(data, cproc, :complete_charging_process, [])
-
-            cproc
-          end)
-
-        Logger.info("Vehicle was charged while being offline: #{added} kWh", car_id: data.car.id)
-
-        {:next_state, :start, reset_activity(%{data | last_used: data.deps.clock.utc_now()}),
-         {:next_event, :internal, {:update, {:online, now}}}}
+        case result do
+          {:ok, %Log.ChargingProcess{charge_energy_added: added}} ->
+            Logger.info("Vehicle was charged while being offline: #{added} kWh", car_id: data.car.id)
+            {:next_state, :start, reset_activity(%{data | last_used: data.deps.clock.utc_now()}),
+             {:next_event, :internal, {:update, {:online, now}}}}
+          {:error, :invalid_charge_observation} ->
+            failed_charge_start(data)
+        end
 
       offline_min >= @drive_timeout_min ->
         unless is_nil(drv), do: timeout_drive(drv, data)
@@ -1890,7 +1890,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
   defp recorded_elevation({:ok, elevation}), do: elevation
   defp recorded_elevation({:error, _reason}), do: nil
 
-  defp insert_charge(charging_process, %Vehicle{} = vehicle, data) do
+  defp insert_charge(charging_process, %Vehicle{} = vehicle, data, opts \\ []) do
     attrs = %{
       date: parse_timestamp(vehicle.charge_state.timestamp),
       battery_heater_on: vehicle.charge_state.battery_heater_on,
@@ -1926,6 +1926,8 @@ defmodule TeslaMate.Vehicles.Vehicle do
         Logger.warning("Invalid charge data: #{inspect(errors, pretty: true)}",
           car_id: data.car.id
         )
+
+        if opts[:required], do: Repo.rollback(:invalid_charge_observation), else: :ok
 
       {:ok, _charge} ->
         :ok
@@ -2248,17 +2250,14 @@ defmodule TeslaMate.Vehicles.Vehicle do
         lvl = vehicle.charge_state.battery_level
         position = stored_position || create_position(vehicle, data)
 
-        {:ok, cproc} =
-          Repo.transaction(fn ->
-            {:ok, cproc} =
-              open_charge(data, position, vehicle)
+        result = Repo.transaction(fn ->
+          {:ok, cproc} = open_charge(data, position, vehicle)
+          :ok = insert_charge(cproc, vehicle, data, required: true)
+          cproc
+        end)
 
-            :ok = insert_charge(cproc, vehicle, data)
-
-            cproc
-          end)
-
-        locate_committed(cproc, data)
+        with {:ok, cproc} <- result do
+          locate_committed(cproc, data)
         ["Charging", "SOC: #{lvl}%", geofence_name(cproc.geofence)]
         |> Enum.reject(&is_nil/1)
         |> Enum.join(" / ")
@@ -2273,11 +2272,21 @@ defmodule TeslaMate.Vehicles.Vehicle do
              last_used: data.deps.clock.utc_now(),
              current_charging_process: cproc
          }, [broadcast_summary(), schedule_fetch(5, data), schedule_position_storing(data)]}
+        else
+          {:error, :invalid_charge_observation} -> failed_charge_start(data)
+        end
 
       _ ->
         try_to_suspend(vehicle, state, data)
     end
   end
+
+  # A rejected first sample and its empty parent roll back together. A live
+  # observation may be retried; CSV must retain its current file for review.
+  defp failed_charge_start(%Data{import?: true} = data),
+    do: {:stop, :invalid_charge_observation, data}
+
+  defp failed_charge_start(data), do: {:keep_state, data, schedule_fetch(5, data)}
 
   defp activity(%Vehicle{} = vehicle) do
     case vehicle do

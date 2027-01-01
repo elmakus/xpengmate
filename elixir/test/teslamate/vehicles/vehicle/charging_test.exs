@@ -34,7 +34,7 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
     start_date = DateTime.from_unix!(now_ts, :millisecond)
     assert_receive {:start_state, car, :online, date: ^start_date}, 400
     assert_receive {ApiMock, {:stream, 1000, _}}
-    assert_receive {:insert_position, ^car, %{}}
+    assert_receive {:insert_position, ^car, %{date: ^start_date}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, since: s0}}}
 
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0, longitude: +0.0},
@@ -73,7 +73,6 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
 
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging, since: ^s1}}}
 
-    assert_receive {:insert_position, ^car, %{}}
 
     assert_receive {:insert_charge, ^cproc,
                     %{
@@ -89,7 +88,7 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
     start_date = DateTime.from_unix!(now_ts + 4, :millisecond)
     assert_receive {:start_state, ^car, :online, date: ^start_date}
     assert_receive {ApiMock, {:stream, 1000, _}}
-    assert_receive {:insert_position, ^car, %{}}
+    assert_receive {:insert_position, ^car, %{date: ^start_date}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, since: s2}}}
     assert s2 == start_date
 
@@ -133,7 +132,7 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
     start_date = DateTime.from_unix!(now_ts, :millisecond)
     assert_receive {:start_state, car, :online, date: ^start_date}
     assert_receive {ApiMock, {:stream, 1000, _}}
-    assert_receive {:insert_position, ^car, %{}}
+    assert_receive {:insert_position, ^car, %{date: ^start_date}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0, longitude: +0.0},
@@ -152,14 +151,13 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
     assert_receive {:insert_charge, ^cproc, %{date: _, charge_energy_added: 0.3}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
 
-    assert_receive {:insert_position, ^car, %{}}
     assert_receive {:insert_charge, ^cproc, %{date: _, charge_energy_added: 0.3}}
     assert_receive {:complete_charging_process, ^cproc}
 
     start_date = DateTime.from_unix!(now_ts + 4, :millisecond)
     assert_receive {:start_state, ^car, :online, date: ^start_date}
     assert_receive {ApiMock, {:stream, 1000, _}}
-    assert_receive {:insert_position, ^car, %{}}
+    assert_receive {:insert_position, ^car, %{date: ^start_date}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
@@ -192,7 +190,7 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
 
     start_date = DateTime.from_unix!(now_ts, :millisecond)
     assert_receive {:start_state, car, :online, date: ^start_date}
-    assert_receive {:insert_position, ^car, %{}}
+    assert_receive {:insert_position, ^car, %{date: ^start_date}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0, longitude: +0.0},
@@ -206,13 +204,12 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
              assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
            end) =~ "Discarded incomplete fetch result"
 
-    assert_receive {:insert_position, ^car, %{}}
     assert_receive {:insert_charge, ^cproc, %{date: _, charge_energy_added: 0.3}}
     assert_receive {:complete_charging_process, ^cproc}
 
     start_date = DateTime.from_unix!(now_ts + 5, :millisecond)
     assert_receive {:start_state, ^car, :online, date: ^start_date}
-    assert_receive {:insert_position, ^car, %{}}
+    assert_receive {:insert_position, ^car, %{date: ^start_date}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
@@ -234,7 +231,7 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
     start_date = DateTime.from_unix!(now_ts, :millisecond)
     assert_receive {:start_state, car, :online, date: ^start_date}
     assert_receive {ApiMock, {:stream, 1000, _}}
-    assert_receive {:insert_position, ^car, %{}}
+    assert_receive {:insert_position, ^car, %{date: ^start_date}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0, longitude: +0.0},
@@ -267,7 +264,7 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
     start_date = DateTime.from_unix!(now_ts, :millisecond)
     assert_receive {:start_state, car, :online, date: ^start_date}
     assert_receive {ApiMock, {:stream, 1000, _}}
-    assert_receive {:insert_position, ^car, %{}}
+    assert_receive {:insert_position, ^car, %{date: ^start_date}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
     assert_receive {:start_charging_process, ^car, %{latitude: +0.0, longitude: +0.0},
