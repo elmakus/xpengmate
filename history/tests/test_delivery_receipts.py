@@ -44,6 +44,24 @@ class ReceiptTests(unittest.TestCase):
         self.p=self.root/(uuid4().hex+".zip")
         self.sha=sample(self.p,self.vin)
 
+    def test_every_stage_reads_the_same_snapshot_after_original_is_replaced(self):
+        from unittest.mock import patch
+        import export_import
+        real=export_import.validate_destinations
+        seen=[]
+        def change_after_read(conn,paths,vin):
+            real(conn,paths,vin)
+            if not seen:
+                seen.append(paths[0])
+                sample(self.p,self.vin,1700500000,1700500200)
+        with patch.object(export_import,"validate_destinations",side_effect=change_after_read):
+            result=import_exports(self.dsn,self.vin,80,[self.p])
+        self.assertTrue(result["ok"],result)
+        self.assertNotEqual(Path(seen[0]),self.p)
+        self.assertFalse(Path(seen[0]).exists())
+        with psycopg.connect(self.dsn) as c:
+            self.assertEqual(lookup_receipt(c,self.vin,self.sha)["state"],"committed")
+            self.assertEqual(c.execute("SELECT timer_start,timer_end FROM xpengmate_export_imports WHERE sha256=%s",(self.sha,)).fetchone(),(1700000000,1700000200))
     def test_writer_retains_session_lock_across_commits_and_death_releases_it(self):
         ctx=multiprocessing.get_context("spawn")
         a,b=ctx.Pipe();p=ctx.Process(target=worker_lock,args=(self.dsn,b));p.start()
