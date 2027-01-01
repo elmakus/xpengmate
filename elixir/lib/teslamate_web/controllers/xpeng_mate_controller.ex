@@ -23,10 +23,6 @@ defmodule TeslaMateWeb.XpengMateController do
       |> Map.get("files", [])
       |> List.wrap()
       |> Enum.reject(&(&1 in [nil, ""]))
-      |> Enum.flat_map(fn
-        %Plug.Upload{filename: filename, path: path} -> [{filename, File.read!(path)}]
-        _ -> []
-      end)
 
     cond do
       files == [] ->
@@ -39,9 +35,15 @@ defmodule TeslaMateWeb.XpengMateController do
           gettext("Too many files: upload at most %{max} at a time.", max: @max_files)
         )
 
+      not Enum.all?(files, &match?(%Plug.Upload{}, &1)) ->
+        redirect_with(conn, :error, gettext("Invalid export file."))
+
       true ->
         case Client.upload_exports(files) do
-          {:ok, _} ->
+          {:ok, %{"started" => false}} ->
+            redirect_with(conn, :info, gettext("The files are already present; no new import was started."))
+
+          {:ok, %{"started" => true}} ->
             redirect_with(
               conn,
               :info,
