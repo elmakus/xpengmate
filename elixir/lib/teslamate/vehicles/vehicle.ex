@@ -1887,6 +1887,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
   defp create_position(%Vehicle{} = vehicle, %Data{car: car}) do
     position = %{
       date: parse_timestamp(vehicle.drive_state.timestamp),
+      gps_as_of: fix_time(vehicle.drive_state.gps_as_of, vehicle.drive_state.timestamp),
       latitude: vehicle.drive_state.latitude,
       longitude: vehicle.drive_state.longitude,
       speed: Convert.mph_to_kmh(vehicle.drive_state.speed),
@@ -1915,11 +1916,17 @@ defmodule TeslaMate.Vehicles.Vehicle do
     }
 
     elevation =
-      case car do
-        %Car{settings: %CarSettings{use_streaming_api: true}} ->
+      case {car, position.latitude, position.longitude} do
+        {_, nil, _} ->
           nil
 
-        %Car{} ->
+        {_, _, nil} ->
+          nil
+
+        {%Car{settings: %CarSettings{use_streaming_api: true}}, _, _} ->
+          nil
+
+        {%Car{}, _, _} ->
           recorded_elevation(@terrain.get_elevation({position.latitude, position.longitude}))
       end
 
@@ -1939,6 +1946,17 @@ defmodule TeslaMate.Vehicles.Vehicle do
       odometer: Convert.miles_to_km(stream_data.odometer, 6)
     }
   end
+
+  defp fix_time(seconds, millis)
+       when is_integer(seconds) and is_integer(millis) and seconds > 0 and
+              div(millis, 1000) >= seconds do
+    case DateTime.from_unix(seconds * 1_000_000, :microsecond) do
+      {:ok, fix} -> fix
+      _ -> nil
+    end
+  end
+
+  defp fix_time(_, _), do: nil
 
   # A position whose lookup cannot answer is recorded without elevation;
   # Terrain adds it later.
@@ -2199,6 +2217,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       | drive_state: %{
           vehicle.drive_state
           | timestamp: timestamp,
+            gps_as_of: nil,
             latitude: stream_data.est_lat,
             longitude: stream_data.est_lng,
             speed: stream_data.speed,

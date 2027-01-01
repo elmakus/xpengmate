@@ -85,12 +85,12 @@ defmodule TeslaMate.LogChargingTest do
       assert {:ok, cproc} =
                Log.start_charging_process(car, %{
                  date: DateTime.utc_now(),
-                 latitude: 99.9,
+                 latitude: 89.9,
                  longitude: 99.9
                })
 
       assert cproc.car_id == car.id
-      assert cproc.position.latitude == Decimal.new("99.900000")
+      assert cproc.position.latitude == Decimal.new("89.900000")
       assert cproc.position.longitude == Decimal.new("99.900000")
       assert cproc.address_id == nil
       assert cproc.address == nil
@@ -102,12 +102,12 @@ defmodule TeslaMate.LogChargingTest do
       assert {:ok, cproc} =
                Log.start_charging_process(car, %{
                  date: DateTime.utc_now(),
-                 latitude: -99.9,
+                 latitude: -89.9,
                  longitude: -99.9
                })
 
       assert cproc.car_id == car.id
-      assert cproc.position.latitude == Decimal.new("-99.900000")
+      assert cproc.position.latitude == Decimal.new("-89.900000")
       assert cproc.position.longitude == Decimal.new("-99.900000")
       assert not is_nil(cproc.address_id)
 

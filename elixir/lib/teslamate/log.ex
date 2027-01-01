@@ -185,21 +185,85 @@ defmodule TeslaMate.Log do
 
   ## Position
 
-  def insert_position(%Drive{id: id, car_id: car_id}, attrs) do
-    %Position{car_id: car_id, drive_id: id}
-    |> Position.changeset(attrs)
-    |> Repo.insert()
+  def insert_position(%Drive{id: id, car_id: car_id}, attrs),
+    do: insert_position_record(%Position{car_id: car_id, drive_id: id}, attrs)
+
+  def insert_position(%Car{id: id}, attrs),
+    do: insert_position_record(%Position{car_id: id}, attrs)
+
+  defp insert_position_record(position, %{gps_as_of: %DateTime{} = fix} = attrs) do
+    # Serialize independent writers for the same vehicle; stale geometry must
+    # never discard the speed/odometer measurement from this frame.
+    Repo.transaction(fn ->
+      Repo.one!(from c in Car, where: c.id == ^position.car_id, select: c.id, lock: "FOR UPDATE")
+
+      newest = newest_fix(position.car_id, fix)
+
+      first_seen =
+        if position.drive_id do
+          Repo.one(
+            from p in Position, where: p.drive_id == ^position.drive_id, select: min(p.date)
+          )
+        end
+
+      boundary = DateTime.truncate(first_seen || attrs.date, :second)
+
+      stale =
+        not is_nil(newest) or DateTime.compare(fix, boundary) == :lt or
+          DateTime.compare(fix, attrs.date) == :gt
+
+      values =
+        if stale,
+          do: Map.merge(attrs, %{latitude: nil, longitude: nil, gps_as_of: nil, elevation: nil}),
+          else: attrs
+
+      result =
+        if position.drive_id && is_nil(first_seen) && same_standalone_fix?(newest, attrs) do
+          # Startup wrote this very acquisition before it learned that the car was driving.
+          newest |> Ecto.Changeset.change(drive_id: position.drive_id) |> Repo.update()
+        else
+          Repo.insert(Position.changeset(position, values))
+        end
+
+      case result do
+        {:ok, row} -> row
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
   end
 
-  def insert_position(%Car{id: id}, attrs) do
-    %Position{car_id: id}
-    |> Position.changeset(attrs)
-    |> Repo.insert()
+  defp insert_position_record(position, attrs),
+    do: Repo.insert(Position.changeset(position, attrs))
+
+  defp newest_fix(car_id, fix) do
+    Repo.one(
+      from p in Position,
+        where: p.car_id == ^car_id and p.gps_as_of >= ^fix,
+        order_by: [desc: p.gps_as_of, desc: p.id],
+        limit: 1
+    )
   end
+
+  defp same_standalone_fix?(%Position{drive_id: nil} = p, attrs) do
+    p.date == attrs.date and p.gps_as_of == attrs.gps_as_of and
+      Enum.all?([:latitude, :longitude], fn field ->
+        original = Map.get(p, field)
+        given = Map.get(attrs, field)
+
+        not is_nil(original) and not is_nil(given) and
+          case Decimal.cast(given) do
+            {:ok, value} -> Decimal.equal?(original, value)
+            :error -> false
+          end
+      end) and not Repo.exists?(from c in ChargingProcess, where: c.position_id == ^p.id)
+  end
+
+  defp same_standalone_fix?(_, _), do: false
 
   # Order by id for PK scan; geofence map center only.
   def get_last_inserted_position do
     Position
+    |> where([p], not is_nil(p.latitude) and not is_nil(p.longitude))
     |> order_by(desc: :id)
     |> limit(1)
     |> Repo.one()
@@ -254,7 +318,8 @@ defmodule TeslaMate.Log do
     Position
     |> where(
       [p],
-      p.id > ^min_id and is_nil(p.elevation) and p.drive_id in ^non_streamed_drives and
+      p.id > ^min_id and not is_nil(p.latitude) and not is_nil(p.longitude) and
+        is_nil(p.elevation) and p.drive_id in ^non_streamed_drives and
         p.date > ^naive_date_earliest
     )
     |> order_by(asc: :id)
@@ -300,9 +365,11 @@ defmodule TeslaMate.Log do
           power_min: min(p.power) |> over(:w),
           start_date: first_value(p.date) |> over(:w),
           end_date: last_value(p.date) |> over(:w),
-          start_km: first_value(p.odometer) |> over(:w),
-          end_km: last_value(p.odometer) |> over(:w),
-          distance: (last_value(p.odometer) |> over(:w)) - (first_value(p.odometer) |> over(:w)),
+          start_km: first_value(p.odometer) |> over(:first_meter),
+          end_km: first_value(p.odometer) |> over(:last_meter),
+          distance:
+            (first_value(p.odometer) |> over(:last_meter)) -
+              (first_value(p.odometer) |> over(:first_meter)),
           duration_min:
             fragment(
               "round(extract(epoch from (? - ?)) / 60)::integer",
@@ -316,9 +383,13 @@ defmodule TeslaMate.Log do
           ascent: 0,
           descent: 0
         },
+        # Measure only between actually reported odometers on this drive. All
+        # frames still count toward its elapsed time; never extrapolate distance.
         windows: [
+          first_meter: [order_by: [asc: is_nil(p.odometer), asc: p.date, asc: p.id]],
+          last_meter: [order_by: [asc: is_nil(p.odometer), desc: p.date, desc: p.id]],
           w: [
-            order_by: p.date,
+            order_by: [asc: p.date, asc: p.id],
             frame: fragment("RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING")
           ]
         ],
@@ -387,11 +458,22 @@ defmodule TeslaMate.Log do
         }
 
     case Repo.one(query) do
-      %{count: count, distance: distance} = attrs when count >= 2 and distance >= 0.01 ->
+      %{count: count, distance: distance} = attrs
+      when count >= 2 and is_number(distance) and distance >= 0.01 ->
         lookup_address = Keyword.get(opts, :lookup_address, true)
 
-        start_pos = Repo.get!(Position, attrs.start_position_id)
-        end_pos = Repo.get!(Position, attrs.end_position_id)
+        fixes =
+          from p in Position,
+            where: p.drive_id == ^id and not is_nil(p.latitude) and not is_nil(p.longitude)
+
+        start_pos = Repo.one(from p in fixes, order_by: [asc: p.date, asc: p.id], limit: 1)
+        end_pos = Repo.one(from p in fixes, order_by: [desc: p.date, desc: p.id], limit: 1)
+
+        attrs = %{
+          attrs
+          | start_position_id: start_pos && start_pos.id,
+            end_position_id: end_pos && end_pos.id
+        }
 
         attrs =
           if lookup_address do
@@ -418,6 +500,8 @@ defmodule TeslaMate.Log do
     end
   end
 
+  defp put_address(attrs, _key, nil), do: attrs
+
   defp put_address(attrs, key, position) do
     case Locations.find_address(position) do
       {:ok, %Locations.Address{id: id}} ->
@@ -428,6 +512,8 @@ defmodule TeslaMate.Log do
         attrs
     end
   end
+
+  defp put_geofence(attrs, _key, nil), do: attrs
 
   defp put_geofence(attrs, key, position) do
     case Locations.find_geofence(position) do
@@ -452,11 +538,40 @@ defmodule TeslaMate.Log do
   end
 
   def start_charging_process(%Car{id: id}, %{latitude: _, longitude: _} = attrs, opts \\ []) do
+    if match?(%DateTime{}, Map.get(attrs, :gps_as_of)) do
+      Repo.transaction(fn ->
+        Repo.one!(from c in Car, where: c.id == ^id, select: c.id, lock: "FOR UPDATE")
+        existing = newest_fix(id, attrs.gps_as_of)
+        same = same_standalone_fix?(existing, attrs)
+        attrs = if existing && !same, do: %{attrs | latitude: nil, longitude: nil}, else: attrs
+
+        case start_charge(id, attrs, opts, if(same, do: existing.id)) do
+          {:ok, charge} -> charge
+          {:error, err} -> Repo.rollback(err)
+        end
+      end)
+    else
+      start_charge(id, attrs, opts, nil)
+    end
+  end
+
+  defp start_charge(id, attrs, opts, existing_id) do
     lookup_address = Keyword.get(opts, :lookup_address, true)
-    position = Map.put(attrs, :car_id, id)
+
+    timely =
+      case Map.get(attrs, :gps_as_of) do
+        %DateTime{} = fix ->
+          DateTime.truncate(attrs.date, :second) == DateTime.truncate(fix, :second)
+
+        nil ->
+          true
+      end
+
+    has_fix = timely and not is_nil(attrs.latitude) and not is_nil(attrs.longitude)
+    position = if has_fix, do: Map.put(attrs, :car_id, id)
 
     address_id =
-      if lookup_address do
+      if has_fix and lookup_address do
         case Locations.find_address(position) do
           {:ok, %Locations.Address{id: id}} ->
             id
@@ -468,13 +583,23 @@ defmodule TeslaMate.Log do
       end
 
     geofence_id =
-      with %GeoFence{id: id} <- Locations.find_geofence(position) do
-        id
+      if has_fix do
+        with %GeoFence{id: id} <- Locations.find_geofence(position), do: id
       end
 
     with {:ok, cproc} <-
-           %ChargingProcess{car_id: id, address_id: address_id, geofence_id: geofence_id}
-           |> ChargingProcess.changeset(%{start_date: DateTime.utc_now(), position: position})
+           %ChargingProcess{
+             car_id: id,
+             address_id: address_id,
+             geofence_id: geofence_id,
+             position_id: existing_id
+           }
+           |> ChargingProcess.changeset(
+             if(existing_id,
+               do: %{start_date: DateTime.utc_now()},
+               else: %{start_date: DateTime.utc_now(), position: position}
+             )
+           )
            |> Repo.insert() do
       {:ok, Repo.preload(cproc, [:address, :geofence])}
     end

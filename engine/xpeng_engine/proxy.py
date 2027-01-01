@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from typing import Any
 
@@ -33,6 +34,34 @@ from .teslamate_mapping import normalise_charge_state
 _LOGGER = logging.getLogger(__name__)
 
 TOKEN_EXPIRES_IN_SECONDS = 3600
+
+
+def checked_fix(drive):
+    """Route evidence only: seconds from the fix, milliseconds from the transport.
+
+    Do not assign a cached earlier fix to a new measurement or a new trip.
+    Older providers without a source clock remain usable for non-location data.
+    """
+    lat,lon=drive.get("latitude"),drive.get("longitude")
+    fixed,transport=drive.get("gps_as_of"),drive.get("timestamp")
+    if (type(fixed) is not int or type(transport) is not int or fixed<=0
+            or transport > int(time.time() * 1000) or fixed>transport//1000 or drive.get("gps_fix") is False
+            or any(type(x) not in (int,float) or not math.isfinite(x) for x in (lat,lon))
+            or not (-90<=lat<=90 and -180<=lon<=180)):
+        return None,None,None
+    return lat,lon,fixed
+
+
+def stream_without_location(value,columns):
+    if not {"est_lat", "est_lng"}.intersection(columns):
+        return value
+    parts=value.split(",")
+    if len(parts)!=len(columns)+1:
+        return None
+    for i,column in enumerate(columns,1):
+        if column in ("est_lat","est_lng"):
+            parts[i]=""
+    return ",".join(parts)
 
 
 class ProviderProxy:
@@ -68,6 +97,7 @@ class ProviderProxy:
         self._started_at = 0.0
         self.requests = 0
         self.frames = 0
+        self._last_fix = {}
         self._last_error: str | None = None
         self._last_outside_temp: float | None = None
         #: Telemetry staleness as reported by the upstream provider; used to
@@ -370,10 +400,13 @@ class ProviderProxy:
                 {"error": "upstream_unavailable", "error_description": str(exc)},
                 status=502,
             )
-        body = await self._enrich_vehicle_data(body)
+        try:
+            body = await self._enrich_vehicle_data(body, vehicle_id)
+        except (ValueError, TypeError, OverflowError):
+            return web.json_response({"error": "invalid_vehicle_data"}, status=502)
         return web.Response(status=200, body=body, content_type="application/json")
 
-    async def _enrich_vehicle_data(self, body: bytes) -> bytes:
+    async def _enrich_vehicle_data(self, body: bytes, vehicle_id: str | None = None) -> bytes:
         """Reshape the upstream vehicle_data before TeslaMate sees it.
 
         * ``charge_state``'s integer fields are rounded: TeslaMate casts them to
@@ -393,34 +426,48 @@ class ProviderProxy:
                 value = await self._outside_temp.async_get()
             except Exception:  # noqa: BLE001
                 value = None
-        if value is None and b'"charge_state"' not in body and b'"car_version"' not in body:
+        if value is None and b'"charge_state"' not in body and b'"car_version"' not in body and b'"drive_state"' not in body:
             return body
-        try:
-            payload = json.loads(body)
-            vehicle = payload["response"] if isinstance(payload.get("response"), dict) else payload
-            changed = False
-            charge = vehicle.get("charge_state")
-            if isinstance(charge, dict) and normalise_charge_state(charge):
+        payload = json.loads(body)
+        if not isinstance(payload, dict):
+            raise ValueError("vehicle_data must be an object")
+        vehicle = payload["response"] if isinstance(payload.get("response"), dict) else payload
+        changed = False
+        drive = vehicle.get("drive_state")
+        if isinstance(drive,dict):
+            stamp = drive.get("timestamp")
+            if type(stamp) is int and stamp > int(time.time() * 1000):
+                raise ValueError("vehicle measurement timestamp is in the future")
+            lat,lon,fixed=checked_fix(drive)
+            if fixed is not None and vehicle_id is not None:
+                last = self._last_fix.get(vehicle_id)
+                if last and (fixed < last[0] or (fixed == last[0] and (lat, lon) != last[1:])):
+                    lat, lon, fixed = None, None, None
+                else:
+                    self._last_fix[vehicle_id] = (fixed, lat, lon)
+            drive.update(latitude=lat, longitude=lon, native_latitude=lat,
+                         native_longitude=lon, gps_as_of=fixed)
+            changed=True
+        charge = vehicle.get("charge_state")
+        if isinstance(charge, dict) and normalise_charge_state(charge):
+            changed = True
+        if value is not None:
+            climate = vehicle.get("climate_state")
+            if isinstance(climate, dict):
+                climate["outside_temp"] = value
+                self._last_outside_temp = value
                 changed = True
-            if value is not None:
-                climate = vehicle.get("climate_state")
-                if isinstance(climate, dict):
-                    climate["outside_temp"] = value
-                    self._last_outside_temp = value
+        state = vehicle.get("vehicle_state")
+        if isinstance(state, dict):
+            version = state.get("car_version")
+            if isinstance(version, str):
+                normalised = version.strip()
+                if normalised.upper().startswith("XOS"):
+                    normalised = normalised[3:].strip()
+                if normalised != version:
+                    state["car_version"] = normalised
                     changed = True
-            state = vehicle.get("vehicle_state")
-            if isinstance(state, dict):
-                version = state.get("car_version")
-                if isinstance(version, str):
-                    normalised = version.strip()
-                    if normalised.upper().startswith("XOS"):
-                        normalised = normalised[3:].strip()
-                    if normalised != version:
-                        state["car_version"] = normalised
-                        changed = True
-            return json.dumps(payload).encode() if changed else body
-        except Exception:  # noqa: BLE001
-            return body
+        return json.dumps(payload).encode() if changed else body
 
     def _unauthorized(self) -> "web.Response":
         return web.json_response(
@@ -441,9 +488,10 @@ class ProviderProxy:
             async with self._session.ws_connect(
                 f"{ws_base}/streaming/", heartbeat=25
             ) as ws_upstream:
+                subscriptions = {}
                 tasks = [
-                    asyncio.create_task(self._pump_client(ws_client, ws_upstream)),
-                    asyncio.create_task(self._pump_upstream(ws_upstream, ws_client)),
+                    asyncio.create_task(self._pump_client(ws_client, ws_upstream, subscriptions)),
+                    asyncio.create_task(self._pump_upstream(ws_upstream, ws_client, subscriptions)),
                 ]
                 done, pending = await asyncio.wait(
                     tasks, return_when=asyncio.FIRST_COMPLETED
@@ -462,7 +510,7 @@ class ProviderProxy:
                 pass
         return ws_client
 
-    async def _pump_client(self, ws_client: Any, ws_upstream: Any) -> None:
+    async def _pump_client(self, ws_client: Any, ws_upstream: Any, subscriptions) -> None:
         async for message in ws_client:
             if message.type != aiohttp.WSMsgType.TEXT:
                 continue
@@ -481,16 +529,40 @@ class ProviderProxy:
                         }
                     )
                     continue
+                columns = payload.get("value")
+                if not isinstance(columns,str):
+                    continue
+                subscriptions[str(payload.get("tag"))]=columns.split(",")
                 payload["token"] = self._upstream_token
                 await ws_upstream.send_json(payload)
                 continue
             await ws_upstream.send_str(message.data)
 
-    async def _pump_upstream(self, ws_upstream: Any, ws_client: Any) -> None:
+    async def _pump_upstream(self, ws_upstream: Any, ws_client: Any, subscriptions) -> None:
+        last_by_tag = {}
         async for message in ws_upstream:
             if message.type == aiohttp.WSMsgType.TEXT:
                 self.frames += 1
-                await ws_client.send_str(message.data)
+                payload=json.loads(message.data)
+                if payload.get("msg_type")=="data:update":
+                    cols=subscriptions.get(str(payload.get("tag")))
+                    if cols is None or not isinstance(payload.get("value"),str):
+                        continue
+                    tag = str(payload.get("tag"))
+                    try:
+                        stamp = int(payload["value"].split(",", 1)[0])
+                    except ValueError:
+                        continue
+                    if not last_by_tag.get(tag, 0) < stamp <= int(time.time() * 1000):
+                        continue
+                    value=stream_without_location(payload["value"],cols)
+                    if value is None:
+                        continue
+                    last_by_tag[tag] = stamp
+                    payload["value"]=value
+                    await ws_client.send_json(payload)
+                else:
+                    await ws_client.send_str(message.data)
             elif message.type in (
                 aiohttp.WSMsgType.CLOSE,
                 aiohttp.WSMsgType.CLOSING,

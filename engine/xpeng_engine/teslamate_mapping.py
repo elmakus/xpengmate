@@ -28,6 +28,7 @@ Pure: no Home Assistant import, so it is testable with plain ``python3``.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -142,8 +143,9 @@ def as_float(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -451,21 +453,11 @@ def _timestamp_ms(snapshot: Telemetry) -> int:
     return int(snapshot.data_ms or snapshot.now_ms or _now_ms())
 
 
-def _position(snapshot: Telemetry) -> tuple[float, float]:
-    """Latitude/longitude, carried forward when the frame has none.
-
-    A position is mandatory in TeslaMate's ``positions`` table; without one the
-    insert raises and TeslaMate's car process crashes. The provider therefore
-    remembers the last position it served, and this is the last-resort value
-    used only before a car has ever reported one.
-    """
-    lat = as_float(dig(snapshot.raw, "interval", "drive", "latitude"))
-    lon = as_float(dig(snapshot.raw, "interval", "drive", "longitude"))
-    if lat is None:
-        lat = snapshot.fallback_latitude
-    if lon is None:
-        lon = snapshot.fallback_longitude
-    return (lat if lat is not None else 0.0, lon if lon is not None else 0.0)
+def _position(snapshot: Telemetry):
+    # The legacy native/HA snapshot is already merged and supplies no independent
+    # vehicle fix clock. Retain its non-location telemetry; never date a route
+    # point from poll/arrival time or from a carried-forward component.
+    return None, None
 
 
 def _power_kw(snapshot: Telemetry) -> int:
@@ -505,7 +497,7 @@ def build_drive_state(snapshot: Telemetry) -> dict[str, Any]:
         "power": _power_kw(snapshot),
         "shift_state": shift_state(snapshot.raw),
         "timestamp": timestamp,
-        "gps_as_of": timestamp,
+        "gps_as_of": None,
         "native_latitude": latitude,
         "native_longitude": longitude,
         "native_location_supported": 1,
@@ -909,8 +901,8 @@ def stream_value(snapshot: Telemetry) -> str:
         "soc": "" if soc is None else str(soc),
         "elevation": "",
         "est_heading": "" if heading is None else str(round_half_up(heading)),
-        "est_lat": str(latitude),
-        "est_lng": str(longitude),
+        "est_lat": "",
+        "est_lng": "",
         "power": str(_power_kw(snapshot)),
         "shift_state": shift,
         "range": "",  # XPENG available driving distance is not standardized range.

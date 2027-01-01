@@ -286,3 +286,10 @@ source export, not in standardized-range columns. On older installations some
 standardized fields may already contain predictions; this change does not
 rewrite those records. Keep a verified database backup before migration; the
 down migration refuses to invent range values for new samples.
+XPENG GPS evidence: REST uses the independently acquired `drive_state.gps_as_of`
+(Unix seconds) with a complete coordinate pair. The millisecond frame timestamp
+alone is not a fix. Inside a drive, a late fix keeps its own time and can be
+accepted once if it falls inside observed drive coverage. Unknown clock, a
+pre-drive/repeated fix, or the standard stream without a fix clock yields
+nonlocation measurements only. Native/HA frames without independently timed
+coordinates cannot establish a route. Legacy stored coordinates are not deleted.

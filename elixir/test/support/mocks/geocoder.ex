@@ -5,11 +5,11 @@ defmodule GeocoderMock do
     reverse_lookup(Decimal.to_float(lat), Decimal.to_float(lon), lang)
   end
 
-  def reverse_lookup(99.9, 99.9, _lang) do
+  def reverse_lookup(89.9, 99.9, _lang) do
     {:error, :induced_error}
   end
 
-  def reverse_lookup(-99.9, -99.9, _lang) do
+  def reverse_lookup(-89.9, -99.9, _lang) do
     {:ok,
      %{
        display_name: "Unknown",

@@ -14,7 +14,7 @@
           <%!-- A charge imported from XPENG history has no position: the export
                carries no coordinates. Nothing is invented for it, so the map is
                simply absent instead of crashing the page on a nil position. --%>
-          <%= if @charging_process.position do %>
+          <%= if @charging_process.position && !is_nil(@charging_process.position.latitude) && !is_nil(@charging_process.position.longitude) do %>
           <.tile_preconnect />
           <figure
             id={"map_#{@charging_process.id}_container"}

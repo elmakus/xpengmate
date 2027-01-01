@@ -38,9 +38,7 @@ defmodule TeslaMate.LogDriveTest do
 
       assert errors_on(changeset) == %{
                car_id: ["can't be blank"],
-               date: ["can't be blank"],
-               latitude: ["can't be blank"],
-               longitude: ["can't be blank"]
+               date: ["can't be blank"]
              }
 
       assert {:error, %Ecto.Changeset{} = changeset} =
@@ -48,9 +46,7 @@ defmodule TeslaMate.LogDriveTest do
 
       assert errors_on(changeset) == %{
                car_id: ["can't be blank"],
-               date: ["can't be blank"],
-               latitude: ["can't be blank"],
-               longitude: ["can't be blank"]
+               date: ["can't be blank"]
              }
     end
   end
