@@ -107,6 +107,21 @@ defmodule TeslaMateWeb.DriveControllerTest do
       assert Floki.text(Floki.find(second, "time")) == DateTime.to_iso8601(DateTime.add(t, 2))
     end
 
+    test "equal acquisition times preserve the inserted gap", %{conn: conn} do
+      {:ok, drive} = Log.start_drive(car_fixture())
+      date = ~U[2026-01-02 03:04:00.000000Z]
+
+      for attrs <- [%{latitude: 1, longitude: 1}, %{speed: 22}, %{latitude: 2, longitude: 2}] do
+        {:ok, _} = Log.insert_position(drive, Map.put(attrs, :date, date))
+      end
+
+      xml = conn |> get(Routes.drive_path(conn, :gpx, drive.id)) |> response(200)
+      segments = xml |> Floki.parse_document!() |> Floki.find("trkseg")
+
+      assert [["1.000000"], ["2.000000"]] ==
+               Enum.map(segments, &(&1 |> Floki.find("trkpt") |> Floki.attribute("lat")))
+    end
+
     test "returns 404 on drive not found", %{conn: conn} do
       assert conn = get(conn, Routes.drive_path(conn, :gpx, "4"))
       assert conn.status == 404

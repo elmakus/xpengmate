@@ -52,6 +52,15 @@ defmodule TeslaMate.LogPositionTest do
       assert id == complete_position.id
     end
 
+    test "equal clocks choose the last inserted eligible observation" do
+      car = car_fixture()
+      date = ~U[2026-01-01 10:00:00Z]
+      {:ok, _} = Log.insert_position(car, %{date: date, est_battery_range_km: 220})
+      {:ok, latest} = Log.insert_position(car, %{date: date, battery_level: 52})
+      {:ok, _} = Log.insert_position(car, %{date: date, speed: 0})
+      assert Log.get_latest_position(car).id == latest.id
+    end
+
     test "returns nil when a car only has incomplete streaming positions" do
       car = car_fixture()
 

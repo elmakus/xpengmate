@@ -11,7 +11,7 @@ defmodule TeslaMateWeb.DriveController do
     drive =
       Drive
       |> Repo.get(id)
-      |> Repo.preload(positions: from(p in Position, order_by: p.date))
+      |> Repo.preload(positions: from(p in Position, order_by: [asc: p.date, asc: p.id]))
 
     case drive do
       nil -> conn |> send_resp(404, "Drive not found")
