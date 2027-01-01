@@ -42,6 +42,7 @@ from export_parser import validate_destinations
 from location_evidence import session_positions
 
 import export_enrich
+from frozen_zip import optional_copy
 from evconduit import Evconduit
 
 _LOGGER = logging.getLogger("xpengmate.history")
@@ -919,16 +920,20 @@ def run(args: argparse.Namespace) -> int:
         print("XPENG_VIN is required", file=sys.stderr)
         return 2
 
+    with optional_copy(export_enrich.resolve_zip(export_zip) if export_zip else None) as frozen:
+        return _run_source(args,dsn,vin,supabase_url,service_key,frozen)
+
+
+def _run_source(args,dsn,vin,supabase_url,service_key,export_zip) -> int:
     store = Store(dsn, vin, float(args.usable_kwh))
     try:
         if export_zip:
-            export_zip = export_enrich.resolve_zip(export_zip)
             validate_destinations(store.conn, [export_zip], vin)
         if args.enrich_only:
             if not export_zip:
                 raise ValueError("--enrich-only requires a ZIP file")
             store.prepare()
-            export_enrich.enrich(store, export_zip)
+            export_enrich.enrich(store, export_zip, verified_vin=vin)
             return 0
         api = Evconduit(supabase_url, service_key)
         trips = validated_rows(api.trips(vin), vin, "trips")
@@ -938,7 +943,7 @@ def run(args: argparse.Namespace) -> int:
         apply_snapshot(store, "supabase", trips, sessions, positions, tyres,
                        derive_states(trips, sessions, positions))
         if export_zip:
-            export_enrich.enrich(store, export_zip)
+            export_enrich.enrich(store, export_zip, verified_vin=vin)
         _LOGGER.info("History import complete")
     finally:
         store.close()
