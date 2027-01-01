@@ -50,7 +50,11 @@ defmodule TeslaMate.Import.Checkpoint do
   def cleanup_unreachable_runs(source_key) do
     {_, _} =
       Run
-      |> where([r], r.source_key != ^source_key and r.status != :running)
+      |> where(
+        [r],
+        r.source_key != ^source_key and r.status != :running and is_nil(r.open_drive_id) and
+          is_nil(r.open_charging_process_id)
+      )
       |> Repo.delete_all()
 
     :ok
@@ -61,7 +65,11 @@ defmodule TeslaMate.Import.Checkpoint do
 
     Repo.transaction(fn ->
       Run
-      |> where([r], r.source_key == ^source_key and r.status != :running)
+      |> where(
+        [r],
+        r.source_key == ^source_key and r.status != :running and is_nil(r.open_drive_id) and
+          is_nil(r.open_charging_process_id)
+      )
       |> Repo.delete_all()
 
       result =
@@ -214,12 +222,16 @@ defmodule TeslaMate.Import.Checkpoint do
   defp set_run_status(run_id, status) do
     now = DateTime.utc_now()
 
-    {1, _} =
-      Run
-      |> where(id: ^run_id)
-      |> Repo.update_all(set: [status: status, updated_at: now])
+    query =
+      from r in Run,
+        where:
+          r.id == ^run_id and r.status == :running and is_nil(r.open_drive_id) and
+            is_nil(r.open_charging_process_id)
 
-    :ok
+    case Repo.update_all(query, set: [status: status, updated_at: now]) do
+      {1, _} -> :ok
+      {0, _} -> {:error, :sessions_left_open}
+    end
   end
 
   defp hash(value) do

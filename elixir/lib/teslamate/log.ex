@@ -349,9 +349,11 @@ defmodule TeslaMate.Log do
 
   ## Drive
 
-  def start_drive(%Car{id: id}) do
+  def start_drive(car), do: start_drive(car, DateTime.utc_now())
+
+  def start_drive(%Car{id: id}, %DateTime{} = date) do
     %Drive{car_id: id}
-    |> Drive.changeset(%{start_date: DateTime.utc_now()})
+    |> Drive.changeset(%{start_date: date})
     |> Repo.insert()
   end
 
@@ -600,8 +602,8 @@ defmodule TeslaMate.Log do
            }
            |> ChargingProcess.changeset(
              if(existing_id,
-               do: %{start_date: DateTime.utc_now()},
-               else: %{start_date: DateTime.utc_now(), position: position}
+               do: %{start_date: Map.get(attrs, :date)},
+               else: %{start_date: Map.get(attrs, :date), position: position}
              )
            )
            |> Repo.insert() do

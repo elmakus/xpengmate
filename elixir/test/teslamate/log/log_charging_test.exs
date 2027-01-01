@@ -60,7 +60,7 @@ defmodule TeslaMate.LogChargingTest do
       assert cproc.position.latitude == Decimal.new("0.000000")
       assert cproc.position.longitude == Decimal.new("0.000000")
       assert cproc.position.date == @valid_pos_attrs.date
-      assert %DateTime{} = cproc.start_date
+      assert cproc.start_date == @valid_pos_attrs.date
       assert cproc.address.city == "Bielefeld"
       assert cproc.address.osm_id == 103_619_766
     end
@@ -71,6 +71,7 @@ defmodule TeslaMate.LogChargingTest do
 
       assert errors_on(changeset) == %{
                car_id: ["can't be blank"],
+               start_date: ["can't be blank"],
                position: %{
                  car_id: ["can't be blank"],
                  date: ["can't be blank"]

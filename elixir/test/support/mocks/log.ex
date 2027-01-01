@@ -19,6 +19,7 @@ defmodule LogMock do
 
   def get_current_state(name, car), do: GenServer.call(name, {:get_current_state, car})
 
+  def start_drive(name, car, %DateTime{}), do: start_drive(name, car)
   def start_drive(name, car), do: GenServer.call(name, {:start_drive, car})
   def close_drive(name, drive, opts \\ []), do: GenServer.call(name, {:close_drive, drive, opts})
 

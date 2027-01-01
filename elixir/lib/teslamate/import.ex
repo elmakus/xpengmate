@@ -382,10 +382,14 @@ defmodule TeslaMate.Import do
   end
 
   defp discard_run(from, %Data{run_id: run_id} = data) do
-    :ok = Checkpoint.abandon_run(run_id)
+    case Checkpoint.abandon_run(run_id) do
+      :ok ->
+        {:next_state, :idle, clear_run(data),
+         [{:reply, from, :ok}, {:next_event, :internal, :broadcast}]}
 
-    {:next_state, :idle, clear_run(data),
-     [{:reply, from, :ok}, {:next_event, :internal, :broadcast}]}
+      {:error, reason} ->
+        {:keep_state_and_data, {:reply, from, {:error, reason}}}
+    end
   end
 
   defp stop_import_processes(%Data{pids: pids} = data, exited_pid) do
@@ -517,6 +521,7 @@ defmodule TeslaMate.Import do
         name: :"import_#{car.name}",
         car: car,
         import?: true,
+        import_run_id: data.run_id,
         deps_api: {FakeApi, api_name}
       )
 

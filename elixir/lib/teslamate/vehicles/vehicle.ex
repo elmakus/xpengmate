@@ -33,6 +33,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
               # a fetch fell due meanwhile — it starts at the expiry. nil otherwise.
               retry_after: nil,
               import?: false,
+              import_run_id: nil,
               # Interval in ms between periodic position inserts while :online / :charging.
               # Set in init/1; overridable via the :store_position_interval start option (tests).
               store_position_interval: nil,
@@ -293,6 +294,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       state_row_started: last_state_change,
       deps: deps,
       import?: Keyword.get(opts, :import?, false),
+      import_run_id: Keyword.get(opts, :import_run_id),
       store_position_interval: Keyword.get(opts, :store_position_interval, :timer.minutes(5))
     }
 
@@ -568,7 +570,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
             drive = data.current_drive
 
             {:ok, %Log.Drive{distance: km, duration_min: min}} =
-              call(data.deps.log, :close_drive, [drive])
+              finish_session(data, drive, :close_drive, [])
 
             data = stop_stream(data)
 
@@ -1251,11 +1253,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         {:ok, cproc} =
           Repo.transaction(fn ->
             {:ok, cproc} =
-              call(data.deps.log, :start_charging_process, [
-                data.car,
-                position,
-                [lookup_address: !data.import?]
-              ])
+              open_charge(data, position)
 
             :ok = insert_charge(cproc, vehicle, data)
 
@@ -1305,7 +1303,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       ) do
     Logger.warning("Vehicle went asleep while charging (?)", car_id: data.car.id)
 
-    {:ok, _} = call(data.deps.log, :complete_charging_process, [cproc])
+    {:ok, _} = finish_session(data, cproc, :complete_charging_process, [])
     Logger.info("Charging / Aborted", car_id: data.car.id)
 
     {:next_state, :start, reset_activity(data), {:next_event, :internal, event}}
@@ -1339,7 +1337,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
           :ok = insert_charge(cproc, vehicle, data)
 
           {:ok, %Log.ChargingProcess{duration_min: duration, charge_energy_added: added}} =
-            call(data.deps.log, :complete_charging_process, [cproc])
+            finish_session(data, cproc, :complete_charging_process, [])
 
           Logger.info("Charging / #{state} / #{added} kWh – #{duration} min", car_id: data.car.id)
         end)
@@ -1447,15 +1445,11 @@ defmodule TeslaMate.Vehicles.Vehicle do
         {:ok, %Log.ChargingProcess{charge_energy_added: added}} =
           Repo.transaction(fn ->
             {:ok, cproc} =
-              call(data.deps.log, :start_charging_process, [
-                data.car,
-                create_position(last, data),
-                [lookup_address: !data.import?]
-              ])
+              open_charge(data, create_position(last, data))
 
             :ok = insert_charge(cproc, put_charge_defaults(last), data)
             :ok = insert_charge(cproc, put_charge_defaults(now), data)
-            {:ok, cproc} = call(data.deps.log, :complete_charging_process, [cproc])
+            {:ok, cproc} = finish_session(data, cproc, :complete_charging_process, [])
 
             cproc
           end)
@@ -1532,7 +1526,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
               call(data.deps.log, :insert_position, [drv, create_position(vehicle, data)])
 
             {:ok, drive} =
-              call(data.deps.log, :close_drive, [drv, [lookup_address: !data.import?]])
+              finish_session(data, drv, :close_drive, [[lookup_address: !data.import?]])
 
             drive
           end)
@@ -2204,12 +2198,41 @@ defmodule TeslaMate.Vehicles.Vehicle do
     end
   end
 
+  defp open_drive(data, date) do
+    open_session(data, Log.Drive, fn -> call(data.deps.log, :start_drive, [data.car, date]) end)
+  end
+
+  defp open_charge(data, position) do
+    open_session(data, Log.ChargingProcess, fn ->
+      call(data.deps.log, :start_charging_process, [
+        data.car,
+        position,
+        [lookup_address: !data.import?]
+      ])
+    end)
+  end
+
+  defp open_session(%Data{import_run_id: run_id, car: car}, schema, create)
+       when is_integer(run_id),
+       do: TeslaMate.Import.SessionOwner.open(run_id, car.id, schema, create)
+
+  defp open_session(_data, _schema, create), do: create.()
+
+  defp finish_session(%Data{import_run_id: run_id, car: car} = data, session, op, args)
+       when is_integer(run_id),
+       do:
+         TeslaMate.Import.SessionOwner.close(run_id, car.id, session, fn locked ->
+           call(data.deps.log, op, [locked | args])
+         end)
+
+  defp finish_session(data, session, op, args), do: call(data.deps.log, op, [session | args])
+
   defp start_drive(position, %DateTime{} = date, %Data{car: car, deps: deps} = data) do
     Logger.info("Driving / Start", car_id: car.id)
 
     {:ok, drive} =
       Repo.transaction(fn ->
-        {:ok, drive} = call(deps.log, :start_drive, [car])
+        {:ok, drive} = open_drive(data, position.date)
         {:ok, _pos} = call(deps.log, :insert_position, [drive, position])
         drive
       end)
@@ -2233,7 +2256,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
   defp timeout_drive(drive, %Data{} = data) do
     {:ok, %Log.Drive{distance: km, duration_min: min}} =
-      call(data.deps.log, :close_drive, [drive, [lookup_address: !data.import?]])
+      finish_session(data, drive, :close_drive, [[lookup_address: !data.import?]])
 
     Logger.info("Driving / Timeout / #{km && round(km)} km – #{min} min", car_id: data.car.id)
   end
