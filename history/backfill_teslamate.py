@@ -168,8 +168,6 @@ class Backfill:
                 cur.execute(
                     """
                     UPDATE drives SET
-                        start_position_id = COALESCE(start_position_id, %s),
-                        end_position_id   = COALESCE(end_position_id, %s),
                         start_ideal_range_km = COALESCE(start_ideal_range_km, %s),
                         end_ideal_range_km   = COALESCE(end_ideal_range_km, %s),
                         start_rated_range_km = COALESCE(start_rated_range_km, %s),
@@ -179,8 +177,6 @@ class Backfill:
                     WHERE id = %s
                     """,
                     (
-                        first,
-                        last,
                         start_ranges.get("ideal"),
                         end_ranges.get("ideal"),
                         start_ranges.get("rated") or start_ranges.get("ideal"),
@@ -220,7 +216,6 @@ class Backfill:
                 cur.execute(
                     """
                     UPDATE charging_processes SET
-                        position_id = COALESCE(position_id, %s),
                         start_ideal_range_km = COALESCE(start_ideal_range_km, %s),
                         end_ideal_range_km   = COALESCE(end_ideal_range_km, %s),
                         start_rated_range_km = COALESCE(start_rated_range_km, %s),
@@ -228,7 +223,6 @@ class Backfill:
                     WHERE id = %s
                     """,
                     (
-                        first,
                         start_ranges.get("ideal"),
                         end_ranges.get("ideal"),
                         start_ranges.get("rated") or start_ranges.get("ideal"),
@@ -424,17 +418,22 @@ class Backfill:
         self.conn.commit()
 
         for drive_id, start, end in self._drives():
-            with self.conn.cursor() as cur:
-                cur.execute(
-                    "SELECT start_address_id, end_address_id FROM drives WHERE id = %s",
-                    (drive_id,),
-                )
-                start_address, end_address = cur.fetchone()
-            positions = session_positions(self.conn,self.car_id,start,end,drive_id=drive_id)
+            positions = session_positions(self.conn, self.car_id, start, end, drive_id=drive_id)
             if positions is None:
                 continue
-            for position_id, column in ((positions[0], "start"), (positions[1], "end")):
-                if (column == "start" and start_address) or (column == "end" and end_address):
+            with self.conn.cursor() as cur:
+                cur.execute("""
+                    UPDATE drives SET start_position_id=COALESCE(start_position_id,%s),
+                                      end_position_id=COALESCE(end_position_id,%s)
+                    WHERE id=%s AND car_id=%s
+                    RETURNING start_position_id,end_position_id,start_address_id,end_address_id
+                    """, (*positions,drive_id,self.car_id))
+                row = cur.fetchone()
+            if row is None:
+                continue
+            for i, column in enumerate(("start","end")):
+                position_id = positions[i]
+                if row[i] != position_id or row[i+2] is not None:
                     continue
                 address_id = self._address_for_position(position_id)
                 if address_id is None:
