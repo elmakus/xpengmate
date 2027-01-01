@@ -432,10 +432,8 @@ defmodule TeslaMate.Vehicles.Vehicle do
           {%Vehicle{drive_state: %Drive{timestamp: now}},
            %Data{last_response: %Vehicle{drive_state: %Drive{timestamp: last}}}}
           when is_number(now) and is_number(last) and now < last ->
-            drive_states = [now: vehicle.drive_state, last: data.last_response.drive_state]
-
             Logger.warning(
-              "Discarded stale fetch result: #{inspect(drive_states, pretty: true)}",
+              "Discarded stale fetch result (received #{now}, last accepted #{last})",
               car_id: data.car.id
             )
 
@@ -562,11 +560,8 @@ defmodule TeslaMate.Vehicles.Vehicle do
            publish_changes()
          ]}
 
-      {:ok, %Vehicle{state: state} = vehicle} ->
-        Logger.warning(
-          "Error / unknown vehicle state #{inspect(state)}\n\n#{inspect(vehicle, pretty: true)}",
-          car_id: data.car.id
-        )
+      {:ok, %Vehicle{}} ->
+        Logger.warning("Error / unknown vehicle state", car_id: data.car.id)
 
         {:keep_state, data, [broadcast_fetch(false), schedule_fetch(data)]}
 
@@ -2494,8 +2489,8 @@ defmodule TeslaMate.Vehicles.Vehicle do
             nil
         end
 
-      error ->
-        Logger.warning("Unexpected software version: #{inspect(error, pretty: true)}",
+      _ ->
+        Logger.warning("Unexpected software version: missing or invalid timestamp/version",
           car_id: car.id
         )
     end

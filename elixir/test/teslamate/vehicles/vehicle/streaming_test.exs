@@ -352,63 +352,26 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive :continue?
       refute_receive _
 
-      assert capture_log(@log_opts, fn ->
-               stream(name, %{shift_state: "P", speed: nil, power: nil, time: d3})
+      log =
+        capture_log(@log_opts, fn ->
+          stream(name, %{shift_state: "P", speed: nil, power: nil, time: d3})
 
-               assert_receive {:pubsub,
-                               {:broadcast, _, _,
-                                %Summary{state: :driving, shift_state: "P", speed: nil}}}
+          assert_receive {:pubsub,
+                          {:broadcast, _, _,
+                           %Summary{state: :driving, shift_state: "P", speed: nil}}}
 
-               send(:"api_#{name}", :continue)
+          send(:"api_#{name}", :continue)
 
-               assert_receive :continue?
-               refute_receive _
-             end) =~ """
-             Discarded stale fetch result: [
-               now: %TeslaApi.Vehicle.State.Drive{
-                 active_route_destination: nil,
-                 active_route_energy_at_arrival: nil,
-                 active_route_latitude: nil,
-                 active_route_longitude: nil,
-                 active_route_miles_to_arrival: nil,
-                 active_route_minutes_to_arrival: nil,
-                 active_route_traffic_minutes_delay: nil,
-                 gps_as_of: nil,
-                 heading: nil,
-                 latitude: 42.91,
-                 longitude: 42.81,
-                 native_latitude: nil,
-                 native_location_supported: nil,
-                 native_longitude: nil,
-                 native_type: nil,
-                 power: 0,
-                 shift_state: \"P\",
-                 speed: 0,
-                 timestamp: #{now_ts}
-               },
-               last: %TeslaApi.Vehicle.State.Drive{
-                 active_route_destination: nil,
-                 active_route_energy_at_arrival: nil,
-                 active_route_latitude: nil,
-                 active_route_longitude: nil,
-                 active_route_miles_to_arrival: nil,
-                 active_route_minutes_to_arrival: nil,
-                 active_route_traffic_minutes_delay: nil,
-                 gps_as_of: nil,
-                 heading: 120,
-                 latitude: 42.1,
-                 longitude: 42.0,
-                 native_latitude: nil,
-                 native_location_supported: nil,
-                 native_longitude: nil,
-                 native_type: nil,
-                 power: 0,
-                 shift_state: \"D\",
-                 speed: 0,
-                 timestamp: #{DateTime.to_unix(d1, :millisecond)}
-               }
-             ]
-             """
+          assert_receive :continue?
+          refute_receive _
+        end)
+
+      assert log =~
+               "Discarded stale fetch result (received #{now_ts}, last accepted #{DateTime.to_unix(d1, :millisecond)})"
+
+      refute log =~ "42.91"
+      refute log =~ "42.81"
+      refute log =~ "active_route"
 
       send(:"api_#{name}", :continue)
 
