@@ -24,6 +24,11 @@ class ExportIdentityTests(unittest.TestCase):
     def test_masked_unique_even_with_whitespace_and_case(self):
         p = self.archive([[" abcd**********123 "], ["????1234567890123"], [TARGET]])
         validate_identity(p, TARGET, [TARGET, OTHER])
+        from export_parser import parse_zip,parse_files
+        with self.assertRaisesRegex(ValueError,"identity"):
+            parse_zip(str(p))  # no authority to equate these raw aliases
+        self.assertEqual(parse_zip(str(p),verified_vin=TARGET).vin,TARGET)
+        self.assertEqual(parse_files([str(p)],verified_vin=TARGET).vin,TARGET)
 
     def test_late_foreign_status_rejects_everything_without_exposing_vin(self):
         p = self.archive([[TARGET], [TARGET], [TARGET, OTHER]])

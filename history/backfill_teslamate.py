@@ -634,7 +634,7 @@ def main(argv: list[str] | None = None) -> int:
     paths = args.zips or [str(p) for p in sorted(Path(args.exports_dir).glob("*.zip"))]
     if paths:
         validate_destinations(backfill.conn, paths, args.vin)
-    stats = backfill.run(parse_files(paths) if paths else None)
+    stats = backfill.run(parse_files(paths,verified_vin=args.vin.strip().upper()) if paths else None)
     print(json.dumps(stats, indent=2, sort_keys=True))
     return 0
 
