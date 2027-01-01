@@ -155,3 +155,12 @@ class BuildChargeStateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StatePrecedenceTests(unittest.TestCase):
+    def test_older_port_power_does_not_override_explicit_noncharging_state(self):
+        from xpeng_engine.teslamate_mapping import is_charging
+        for code in (0,1,3,4,8,15,None,2):
+            with self.subTest(code=code):
+                raw={"instant":{"charge":{"charging_state":code}},"interval":{"charge":{"power":11}}}
+                self.assertEqual(is_charging(raw),code in (None,2))
