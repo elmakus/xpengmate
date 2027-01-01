@@ -34,6 +34,20 @@ def batches(root):
 def owned_files(directory):
     return [directory / e["name"] for e in _manifest(directory) if e["owns"]]
 
+def verified_files(batch):
+    # Verify only the claimed batch, not every retained archive in the library.
+    for entry in _manifest(batch):
+        if not entry["owns"]:
+            continue
+        path = batch / entry["name"]
+        if (path.parent != batch or path.is_symlink() or not path.is_file()
+                or path.stat().st_size != entry["size"]):
+            raise ValueError("published batch contents changed")
+        with path.open("rb") as source:
+            if hashlib.file_digest(source,"sha256").hexdigest() != entry["sha256"]:
+                raise ValueError("published batch contents changed")
+        yield path
+
 def legacy_files(root):
     return sorted(p for p in root.glob("*") if p.suffix.lower()==".zip" and p.is_file() and not p.is_symlink())
 
