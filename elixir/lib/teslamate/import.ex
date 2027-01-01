@@ -253,7 +253,7 @@ defmodule TeslaMate.Import do
                 {:next_state, {:error, reason}, data, {:next_event, :internal, :broadcast}}
 
               {:ok, car, status} ->
-                claim = if status == :created, do: {data.run_id, car.id}
+                claim = if status == :created, do: {data.run_id, car.id, car.eid}
                 :ok = Checkpoint.set_car(data.run_id, car.id)
                 report = Checkpoint.rejection_report(data.run_id, current_file_ids(data))
 

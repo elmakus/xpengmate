@@ -112,10 +112,10 @@ defmodule TeslaMate.Log do
 
   # Only the creator carries this in-memory capability. It is never restored
   # from a VIN, date, or checkpoint. Keep recorder-only settings on its car.
-  def fill_csv_metadata({run, id}, run, %Car{id: id} = car, %TeslaApi.Vehicle{state: "online", vehicle_config: %TeslaApi.Vehicle.State.VehicleConfig{}} = vehicle, attrs)
+  def fill_csv_metadata({run, id, registered_eid}, run, %Car{id: id} = car, %TeslaApi.Vehicle{state: "online", vehicle_config: %TeslaApi.Vehicle.State.VehicleConfig{}} = vehicle, attrs)
       when is_integer(run) and is_integer(id) do
     with {:ok, vid} when is_integer(vid) <- Ecto.Type.cast(:integer, vehicle.vehicle_id),
-         %Car{eid: eid, vid: ^vid, vin: vin} = locked when eid == vehicle.id and vin == vehicle.vin <-
+         %Car{eid: ^registered_eid, vid: ^vid, vin: vin} = locked when vin == vehicle.vin <-
            Repo.one(from c in Car, where: c.id == ^id, lock: "FOR UPDATE") do
       fields = [:model, :trim_badging, :marketing_name, :wheel_type, :spoiler_type, :exterior_color]
       additions = for key <- fields, Map.get(locked, key) in [nil, ""],
