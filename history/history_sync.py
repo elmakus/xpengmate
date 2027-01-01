@@ -45,7 +45,7 @@ def sync(dsn, config, root):
                 Backfill(dsn,vin,capacity,geocode=False,conn=conn).run(None)
             stages[stage]="committed"
             weather="not_configured"
-            if env.get("XPENG_HA_URL") and env.get("XPENG_HA_TOKEN"):
+            if all(env.get(k) for k in ("XPENG_HA_URL","XPENG_HA_TOKEN","XPENG_OUTSIDE_TEMP_ENTITY")):
                 try:
                     weather="complete" if backfill_temperatures.run(conn=conn,env=env)==0 else "unavailable"
                 except Exception:

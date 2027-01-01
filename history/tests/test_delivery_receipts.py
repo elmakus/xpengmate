@@ -152,6 +152,19 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(c.execute("""SELECT distance FROM drives WHERE car_id=(SELECT id FROM cars WHERE vin=%s)
                          AND start_date=to_timestamp(1700200000) AT TIME ZONE 'UTC'""",(self.vin,)).fetchone()[0],789)
 
+    def test_old_receipt_reports_pending_overlap_until_new_file_is_committed(self):
+        new=self.root/(uuid4().hex+".zip")
+        sha=sample(new,self.vin,1700000150,1700000250)
+        self.assertTrue(import_exports(self.dsn,self.vin,80,[self.p])["ok"])
+        self.assertFalse(import_exports(self.dsn,self.vin,80,[new])["ok"])
+        with psycopg.connect(self.dsn) as reader:
+            self.assertEqual(lookup_receipt(reader,self.vin,self.sha)["state"],"pending_correction")
+            self.assertEqual(lookup_receipt(reader,self.vin,self.sha)["retry_files"],[sha])
+        self.assertTrue(import_exports(self.dsn,self.vin,80,[new,self.p],retained=[self.p,new])["ok"])
+        with psycopg.connect(self.dsn) as reader:
+            self.assertEqual(lookup_receipt(reader,self.vin,self.sha)["state"],"committed")
+            self.assertEqual(lookup_receipt(reader,self.vin,sha)["state"],"committed")
+
     def test_verified_private_backup_before_visibility_and_verified_hash_delivery(self):
         from unittest.mock import patch
         from private_delivery import deliver

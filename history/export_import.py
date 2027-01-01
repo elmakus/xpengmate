@@ -563,6 +563,25 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
             note_attempt(locked,vin,sha,state,reason)
         if state not in ("committed","duplicate"):
             result["ok"]=False
+    def pending(old, fresh):
+        # Only verified roots in this proven overlap component receive a notice.
+        for item in old:
+            proof = item["proof"]
+            if proof.get("version") == 1 and proof.get("stages") == list(STAGES):
+                hashes = sorted(set(proof.get("pending_corrections", ())) | {x["sha"] for x in fresh})
+                locked.execute("""UPDATE xpengmate_export_imports SET verification=jsonb_set(
+                    verification,'{pending_corrections}',%s::jsonb) WHERE vin=%s AND sha256=%s""",
+                    (json.dumps(hashes),vin,item["sha"]))
+
+    def check_duplicates():
+        for item in result["files"]:
+            if item["state"] == "duplicate":
+                receipt = lookup_receipt(locked,vin,item["sha256"])
+                if receipt["state"] == "pending_correction":
+                    item.update(receipt)
+                    result["ok"] = False
+        return result
+
     try:
         with writer(dsn,conn) as locked:
             # A legacy table can precede this version, but its rows are never
@@ -580,7 +599,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                     with locked.transaction():
                         alias(locked,vin,path.name,sha)
                     state=lookup_receipt(locked,vin,sha)["state"]
-                    if state=="committed":
+                    if state in ("committed","pending_correction"):
                         outcome(sha,"duplicate"); result["duplicates"]+=1
                         continue
                     if state not in ("unknown","failed","held"):
@@ -599,7 +618,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                 except (ValueError,OSError,zipfile.BadZipFile):
                     outcome(sha,"held","unverified_input")
             if not inputs:
-                return result
+                return check_duplicates()
             retained_by_sha={}
             # Eligible older receipts need their actual source bytes, not the old
             # per-session totals. A missing source blocks only its overlap component.
@@ -625,7 +644,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                                 retained_by_sha[file_sha256(original)]=original
                     for item in old:
                         sha=item["sha"]
-                        if lookup_receipt(locked,vin,sha)["state"]!="committed" or sha not in retained_by_sha:
+                        if lookup_receipt(locked,vin,sha)["state"] not in ("committed","pending_correction") or sha not in retained_by_sha:
                             raise GroupHeld("missing_verified_prior_bytes")
                         item["path"]=retained_by_sha[sha]
                     sources=[i["path"] for i in group]
@@ -680,6 +699,9 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                         constituent_shas=sorted(i["sha"] for i in group)
                         for item in old:
                             newproof={**item["proof"],"targets":targets,"inputs":constituent_shas}
+                            unresolved=set(newproof.pop("pending_corrections",())) - set(constituent_shas)
+                            if unresolved:
+                                newproof["pending_corrections"]=sorted(unresolved)
                             locked.execute("UPDATE xpengmate_export_imports SET verification=%s::jsonb WHERE sha256=%s AND vin=%s",
                                            (json.dumps(newproof),item["sha"],vin))
                         parts={d.path:d for d in merged.files}
@@ -694,13 +716,16 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                         outcome(item["sha"],"committed")
                     result["groups_committed"]+=1
                 except GroupHeld as exc:
+                    pending(old,fresh)
                     for item in fresh:
                         outcome(item["sha"],"held",str(exc))
                 except (ValueError, OSError, RuntimeError, psycopg.Error):
                     if locked.closed:
                         raise
+                    pending(old,fresh)
                     for item in fresh:
                         outcome(item["sha"],"failed","required_stage_failed")
+            check_duplicates()
     except WriterBusy:
         result.update(ok=False,state="busy",retry=True)
     return result
