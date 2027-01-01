@@ -32,7 +32,7 @@ from typing import Any
 
 import psycopg
 from export_inbox import (MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, NameConflict, batches,
-                          claim_batch, clean_stages, committed_files, mark_done, verified_files,
+                          claim_batch, clean_stages, committed_files, failed_batches, mark_failed, mark_done, verified_files,
                           publish, stage_batch, validate_zip)
 
 try:
@@ -255,6 +255,8 @@ class HistoryService:
                 "database_vs_now": _lag_days(newest_db),
                 "source_vs_now": _lag_days((payload.get("source") or {}).get("newest_event")),
             }
+        payload["failed_batches"] = failed_batches(Path(EXPORT_UPLOAD_DIR))
+        payload["ok"] = payload["ok"] and not payload["failed_batches"]
         if last_run.get("started_at"):
             payload["last_run"]["started_at"] = last_run["started_at"]
         return web.json_response(payload)
@@ -322,7 +324,9 @@ class HistoryService:
             "last_run": read_json(EXPORT_LAST_RUN),
             "imports": imports,
             "upload_dir": EXPORT_UPLOAD_DIR,
+            "failed_batches": failed_batches(Path(EXPORT_UPLOAD_DIR)),
         }
+        payload["ok"] = not (error or payload["failed_batches"])
         if error:
             payload["error"] = error
         return web.json_response(payload)
@@ -430,10 +434,13 @@ class HistoryService:
                     try:
                         paths = await asyncio.to_thread(lambda: [str(p) for p in verified_files(batch)])
                     except (OSError,ValueError,KeyError,TypeError):
+                        mark_failed(batch)
                         write_json(EXPORT_LAST_RUN,{"started_at":_now(),"ok":False,"error":"published batch contents changed"})
                         continue
                     if not paths or await self._run_export_import(paths):
                         mark_done(batch)
+                    else:
+                        mark_failed(batch)
 
     async def _run_export_import(self, paths: list[str]) -> bool:
         started = _now()
