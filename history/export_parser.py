@@ -26,6 +26,7 @@ import tempfile
 from contextlib import closing, contextmanager
 import io
 import logging
+import re
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -151,19 +152,59 @@ def _clean_odometer(value: float | None) -> float | None:
 
 
 def _members(archive: zipfile.ZipFile, suffix: str) -> list[str]:
-    """Base file and numbered parts; physical order is not measurement order."""
-    names = [n for n in archive.namelist() if suffix in n and n.endswith(".csv")]
+    """Match one dataset per basename; accept the XPENG prefix and numbered parts."""
+    parts = {}
+    pattern = re.compile(r"(?:.*_)?" + re.escape(suffix) + r"(?:_part([0-9]+))?\.csv", re.I)
+    for member in archive.namelist():
+        basename = Path(member).name.lower()
+        if not basename.endswith(".csv") or suffix not in basename:
+            continue
+        match = pattern.fullmatch(basename)
+        if not match or sum(basename.count(d) for d in
+                            ("driving_operation_di", "driving_power_energy_di", "driving_status_di")) != 1:
+            raise ValueError("ambiguous export dataset name")
+        part = int(match[1]) if match[1] is not None else 0
+        if part in parts:
+            raise ValueError("duplicate export dataset part")
+        parts[part] = member
+    return [parts[part] for part in sorted(parts)]
 
-    def part(name: str) -> int:
-        stem = Path(name).stem
-        if "_part" not in stem:
-            return 0
-        try:
-            return int(stem.rsplit("_part", 1)[1])
-        except (ValueError, IndexError):
-            return 99
 
-    return sorted(names, key=part)
+def validate_identity(path: str, target: str, vehicles: list[str]) -> None:
+    """Every contributing row must identify this vehicle and no other destination."""
+    target = target.strip().upper()
+    if not target or any(c in "*?" for c in target):
+        raise ValueError("a complete destination VIN is required")
+    known = {vin.strip().upper() for vin in vehicles if vin} | {target}
+    with zipfile.ZipFile(path) as archive:
+        for dataset in ("driving_operation_di", "driving_power_energy_di", "driving_status_di"):
+            count = 0
+            last = None
+            for member in _members(archive, dataset):
+                with archive.open(member) as raw:
+                    reader = csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
+                    if not reader.fieldnames or reader.fieldnames.count("vin") != 1:
+                        raise ValueError(f"{dataset}: missing or ambiguous VIN column")
+                    for row in reader:
+                        pattern = (row.get("vin") or "").strip().upper()
+                        if pattern != last:
+                            visible = [(i, c) for i, c in enumerate(pattern) if c not in "*?"]
+                            matches = {v for v in known if len(v) == len(pattern) and
+                                       all(v[i] == c for i, c in visible)}
+                            if not visible or matches != {target}:
+                                raise ValueError(f"{dataset}: unverified vehicle on row {reader.line_num}")
+                            last = pattern
+                        count += 1
+            if not count:
+                raise ValueError(f"{dataset}: no vehicle-identified observations")
+
+
+def validate_destinations(conn: Any, paths: list[str], vin: str) -> None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT vin FROM cars WHERE vin IS NOT NULL")
+        vehicles = [row[0] for row in cur]
+    for path in paths:
+        validate_identity(path, vin, vehicles)
 
 
 _DATASETS = (("driving_operation_di", OPERATION_FIELDS),
