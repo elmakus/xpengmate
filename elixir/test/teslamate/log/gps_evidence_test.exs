@@ -78,6 +78,23 @@ defmodule TeslaMate.Log.GpsEvidenceTest do
     assert Repo.aggregate(Log.Position, :count) == 2
   end
 
+  test "an impossible future fix in retained history cannot suppress actual GPS" do
+    {:ok, car} = Log.create_car(%{eid: 50, vid: 50, vin: "SYNTH-CLOCK", model: "XPeng"})
+    date = ~U[2026-01-01 00:00:00.000000Z]
+
+    Repo.insert!(%Log.Position{
+      car_id: car.id,
+      date: date,
+      gps_as_of: DateTime.add(date, 86_400),
+      latitude: Decimal.new(1),
+      longitude: Decimal.new(2)
+    })
+
+    now = DateTime.add(date, 5)
+    assert {:ok, row} = Log.insert_position(car, %{date: now, gps_as_of: now, latitude: 0, longitude: 0})
+    assert row.gps_as_of == now and Decimal.equal?(row.latitude, 0)
+  end
+
   test "same or older source fix cannot create another point; measurements remain" do
     {:ok, car} = Log.create_car(%{eid: 43, vid: 43, vin: "TEST-ONLY-2", model: "XPeng"})
     {:ok, drive} = Log.start_drive(car)

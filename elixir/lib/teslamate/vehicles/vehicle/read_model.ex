@@ -60,12 +60,12 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
 
   @doc """
   Starts from the values restored from the history: the restored vehicle is
-  the base, and every restored frame field with a value is shown, undated.
+  the base. Undated historical coordinates are not a current position.
   """
   def restore(%Vehicle{} = vehicle) do
     restored =
       [
-        drive_values(vehicle.drive_state),
+        Keyword.drop(drive_values(vehicle.drive_state), [:latitude, :longitude]),
         [battery_level: get(vehicle.charge_state, :battery_level)],
         [odometer: get(vehicle.vehicle_state, :odometer)]
       ]

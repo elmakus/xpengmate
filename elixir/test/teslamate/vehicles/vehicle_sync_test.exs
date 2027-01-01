@@ -25,7 +25,7 @@ defmodule TeslaMate.Vehicles.VehicleSyncTest do
       )
     end
 
-    test "restores and publishes last known values", %{test: name} do
+    test "restores non-location values without republishing undated history as current GPS", %{test: name} do
       events = [
         {:ok, %TeslaApi.Vehicle{state: "asleep", display_name: "bar"}},
         fn -> Process.sleep(10_000) end
@@ -102,9 +102,9 @@ defmodule TeslaMate.Vehicles.VehicleSyncTest do
                is_climate_on: nil,
                is_preconditioning: nil,
                is_user_present: nil,
-               latitude: Decimal.from_float(37.889544),
+               latitude: nil,
                locked: nil,
-               longitude: Decimal.from_float(41.128817),
+               longitude: nil,
                model: "S",
                odometer: 91887.73,
                outside_temp: Decimal.from_float(16.5),
@@ -125,8 +125,7 @@ defmodule TeslaMate.Vehicles.VehicleSyncTest do
                version: nil,
                wheel_type: nil,
                windows_open: nil,
-               # restored without a geofence: the shown position has none
-               observed_nil: [:geofence]
+               observed_nil: []
              }
 
       send(subscriber, summary)
@@ -135,12 +134,9 @@ defmodule TeslaMate.Vehicles.VehicleSyncTest do
             battery_level: 64,
             display_name: "bar",
             est_battery_range_km: 268.07,
-            geofence: nil,
             healthy: true,
             ideal_battery_range_km: 315.06,
             inside_temp: 20.1,
-            latitude: 37.889544,
-            longitude: 41.128817,
             model: "S",
             odometer: 91887.73,
             outside_temp: 16.5,
@@ -160,13 +156,11 @@ defmodule TeslaMate.Vehicles.VehicleSyncTest do
       topic = "teslamate/cars/#{car.id}/healthy"
       assert_receive {MqttPublisherMock, {:publish, ^topic, "", [retain: true, qos: 1]}}
 
-      topic = "teslamate/cars/#{car.id}/location"
-      assert_receive {MqttPublisherMock, {:publish, ^topic, data, [retain: true, qos: 1]}}
-
-      assert Jason.decode!(data) == %{
-               "latitude" => 37.889544,
-               "longitude" => 41.128817
-             }
+      for key <- ~w(latitude longitude location) do
+        topic = "teslamate/cars/#{car.id}/#{key}"
+        assert_receive {MqttPublisherMock, {:publish, ^topic, "", [retain: true, qos: 1]}}
+        refute_received {MqttPublisherMock, {:publish, ^topic, _, _}}
+      end
 
       # Published as nil
       for key <- [

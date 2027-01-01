@@ -41,7 +41,7 @@ defmodule TeslaMate.Mqtt.PubSub.VehicleSubscriberTest do
 
     {:ok, _pid} = start_supervised({VehiclesMock, name: vehicles_name, pid: self()})
 
-    start_supervised(
+    result = start_supervised(
       {VehicleSubscriber,
        [
          name: name,
@@ -53,6 +53,13 @@ defmodule TeslaMate.Mqtt.PubSub.VehicleSubscriberTest do
        ]
        |> Keyword.merge(extra_opts)}
     )
+
+    for key <- ~w(latitude longitude location) do
+      topic = Enum.join(Enum.reject(["teslamate", namespace, "cars", car_id, key], &is_nil/1), "/")
+      assert_receive {MqttPublisherMock, {:publish, ^topic, "", [retain: true, qos: 1]}}
+    end
+
+    result
   end
 
   defp assert_discovery_retry(pid, expected_delay) do

@@ -238,7 +238,7 @@ defmodule TeslaMate.Log do
   defp newest_fix(car_id, fix) do
     Repo.one(
       from p in Position,
-        where: p.car_id == ^car_id and p.gps_as_of >= ^fix,
+        where: p.car_id == ^car_id and p.gps_as_of >= ^fix and p.gps_as_of <= p.date,
         order_by: [desc: p.gps_as_of, desc: p.id],
         limit: 1
     )
