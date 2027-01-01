@@ -35,6 +35,7 @@
         "exterior_color": null,
         "frunk_open": null,
         "geofence": null,
+        "gps_as_of": null,
         "heading": null,
         "healthy": true,
         "ideal_battery_range_km": 315.06,
