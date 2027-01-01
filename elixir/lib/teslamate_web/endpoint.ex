@@ -31,8 +31,10 @@ defmodule TeslaMateWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Logger
 
+  # Plug 1.21 counts file bytes separately from form fields and part headers.
+  # Reserve 1 MB for metadata within the previous 512 MB multipart budget.
   plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
+    parsers: [:urlencoded, {:multipart, length: 1_000_000, file_length: 511_000_000}, :json],
     pass: ["*/*"],
     # XPENG data exports are tens of MB each and several are uploaded at once.
     length: 512_000_000,
