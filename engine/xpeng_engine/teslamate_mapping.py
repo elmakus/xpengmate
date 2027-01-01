@@ -104,10 +104,6 @@ ASLEEP_SECONDS = 2 * 60 * 60
 #: ``binary_sensor.charging`` rule (code 2 or interval power > 0).
 CHARGING_POWER_FLOOR_KW = 0.2
 
-#: A charge session is only counted as DC above this power. Not a measurement
-#: of the car: a heuristic, documented as one in docs/TESLAMATE.md.
-DC_POWER_THRESHOLD_KW = 20.0
-
 #: Tesla's charging_state strings TeslaMate special-cases. Sessions are only
 #: opened for ``Starting``/``Charging`` and closed by anything else.
 TESLA_CHARGING = "Charging"
@@ -533,7 +529,6 @@ def build_charge_state(
         # Charging and 15 mid-session (measured on a G6), and ending a TeslaMate
         # session on that blip would split one charge into two.
         tesla_state = TESLA_CHARGING
-    fast = bool(power is not None and power >= DC_POWER_THRESHOLD_KW)
     limit = as_int(charge.get("max_range_charge"))
     current = as_float(dig(snapshot.raw, "interval", "charge", "electricity"))
     voltage = as_float(dig(snapshot.raw, "interval", "charge", "voltage"))
@@ -562,10 +557,10 @@ def build_charge_state(
         # for its plan is plugged in, not charging.
         "charge_port_door_open": plugged,
         "charge_port_latch": "Engaged" if plugged else "Disengaged",
-        "fast_charger_present": fast,
-        "fast_charger_type": "CCS" if fast else None,
-        "fast_charger_brand": "XPENG" if fast else None,
-        "conn_charge_cable": "CCS" if plugged else None,
+        "fast_charger_present": None,
+        "fast_charger_type": None,
+        "fast_charger_brand": None,
+        "conn_charge_cable": None,
         "scheduled_charging_pending": charge_schedule_armed(charge),
         "scheduled_charging_start_time": None,
         "time_to_full_charge": (
