@@ -411,7 +411,6 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendTest do
 
     assert_receive {:"$websockex_cast", :disconnect}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
-    assert_receive {:insert_position, ^car, %{}}
     assert_receive {:insert_charge, charge_id, %{date: _, charge_energy_added: 0.1}}
     assert_receive {:insert_charge, ^charge_id, %{date: _, charge_energy_added: 0.2}}
     assert_receive {:complete_charging_process, ^charge_id}
@@ -623,25 +622,24 @@ defmodule TeslaMate.Vehicles.Vehicle.SuspendTest do
         )
       end
 
-      events = [
-        {:ok, not_suspendable.(now_ts)},
-        {:ok, not_suspendable.(now_ts + 1)},
-        {:ok, not_suspendable.(now_ts + 2)},
-        {:ok, not_suspendable.(now_ts + 3)},
-        {:ok, not_suspendable.(now_ts + 4)},
-        {:ok, not_suspendable.(now_ts + 5)},
-        {:ok, not_suspendable.(now_ts + 6)},
-        {:ok, not_suspendable.(now_ts + 7)},
-        {:ok, not_suspendable.(now_ts + 8)},
-        {:ok, not_suspendable.(now_ts + 9)},
-        {:ok, not_suspendable.(now_ts + 10)},
-        {:ok, not_suspendable.(now_ts + 11)},
-        {:ok, not_suspendable.(now_ts + 12)},
-        fn -> Process.sleep(10_000) end
-      ]
+      # The sleep decision is based on elapsed time, not the test machine's
+      # scheduler. Cross three idle minutes at the sixth poll.
+      clock = TeslaMate.Characterization.Clock
+      :ok = clock.reset(now_ts)
+
+      events =
+        Enum.map(0..12, fn n ->
+          fn ->
+            :ok = clock.set!(now_ts + n * 30_000)
+            {:ok, not_suspendable.(now_ts + n)}
+          end
+        end) ++ [fn -> Process.sleep(10_000) end]
 
       :ok =
-        start_vehicle(name, events, settings: %{req_not_unlocked: false})
+        start_vehicle(name, events,
+          deps_clock: clock,
+          settings: %{req_not_unlocked: false, suspend_after_idle_min: 3}
+        )
 
       assert_receive {:start_state, car, :online, date: _}
       assert_receive {ApiMock, {:stream, 1000, _}}

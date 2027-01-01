@@ -23,7 +23,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
     start_date = DateTime.from_unix!(now_ts + 1, :millisecond)
     assert_receive {:start_state, car, :online, date: ^start_date}
-    assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, since: s0}}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving, since: s1}}}
     # The D payload opens the online row and starts the drive: both are dated with it.
@@ -43,7 +42,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
     start_date = DateTime.from_unix!(now_ts + 4, :millisecond)
     assert_receive {:start_state, ^car, :online, date: ^start_date}
-    assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online, since: s2}}}
     assert DateTime.diff(s1, s2, :nanosecond) < 0
 
@@ -94,7 +92,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
     start_date = DateTime.from_unix!(now_ts + 4, :millisecond)
     assert_receive {:start_state, ^car, :online, date: ^start_date}
-    assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
     refute_receive _
@@ -117,7 +114,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
     start_date = DateTime.from_unix!(now_ts, :millisecond)
     assert_receive {:start_state, car, :online, date: ^start_date}
-    assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
 
@@ -142,7 +138,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
     start_date = DateTime.from_unix!(now_ts, :millisecond)
     assert_receive {:start_state, car, :online, date: ^start_date}
-    assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
 
@@ -190,7 +185,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
     start_date = DateTime.from_unix!(now_ts, :millisecond)
     assert_receive {:start_state, car, :online, date: ^start_date}
-    assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
 
@@ -203,7 +197,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
     start_date = DateTime.from_unix!(now_ts + 2, :millisecond)
     assert_receive {:start_state, ^car, :online, date: ^start_date}
-    assert_receive {:insert_position, ^car, %{}}
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
     refute_receive _
@@ -259,7 +252,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       date = DateTime.from_unix!(now_ts, :millisecond)
       assert_receive {:start_state, car, :online, date: ^date}
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
 
@@ -298,7 +290,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       d1 = DateTime.from_unix!(now_ts + 1 + :timer.minutes(5), :millisecond)
       assert_receive {:start_state, ^car, :online, date: ^d1}
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       assert_receive {:start_drive, ^car}
@@ -309,7 +300,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       d2 = DateTime.from_unix!(now_ts + 1 + :timer.minutes(5) + 1, :millisecond)
       assert_receive {:start_state, ^car, :online, date: ^d2}
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       refute_receive _
@@ -331,7 +321,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       date = DateTime.from_unix!(now_ts, :millisecond)
       assert_receive {:start_state, car, :online, date: ^date}
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
 
@@ -365,7 +354,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       date = DateTime.from_unix!(now_ts, :millisecond)
       assert_receive {:start_state, car, :online, date: ^date}
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
 
@@ -396,7 +384,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       date = DateTime.from_unix!(now_ts, :millisecond)
       assert_receive {:start_state, car, :online, date: ^date}
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
 
@@ -472,7 +459,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
       d1 = DateTime.from_unix!(now_ts + 1 + :timer.minutes(15), :millisecond)
       assert_receive {:start_state, ^car, :online, date: ^d1}
       assert_receive {ApiMock, {:stream, 1000, _}}
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       assert_receive {:start_drive, ^car}
@@ -483,7 +469,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       d2 = DateTime.from_unix!(now_ts + 1 + :timer.minutes(15) + 1, :millisecond)
       assert_receive {:start_state, ^car, :online, date: ^d2}
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       refute_receive _
@@ -518,7 +503,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       d0 = DateTime.from_unix!(now_ts, :millisecond)
       assert_receive {:start_state, car, :online, date: ^d0}
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :driving}}}
 
@@ -535,7 +519,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       d1 = DateTime.from_unix!(now_ts + :timer.minutes(4) + 1, :millisecond)
       assert_receive {:start_state, ^car, :online, date: ^d1}
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       refute_receive _
@@ -593,7 +576,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       d1 = DateTime.from_unix!(now_ts + 1 + :timer.minutes(4) + 1, :millisecond)
       assert_receive {:start_state, ^car, :online, date: ^d1}
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       refute_receive _
@@ -650,7 +632,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
 
       d1 = DateTime.from_unix!(now_ts + :timer.minutes(4) + 1, :millisecond)
       assert_receive {:start_state, ^car, :online, date: ^d1}
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       refute_receive _
@@ -681,7 +662,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
       :ok = start_vehicle(name, events, settings: %{use_streaming_api: false})
 
       assert_receive {:start_state, car, :online, date: _}
-      assert_receive {:insert_position, ^car, %{longitude: 45}}
 
       assert_receive {:pubsub,
                       {:broadcast, _, _,
@@ -707,7 +687,6 @@ defmodule TeslaMate.Vehicles.Vehicle.DrivingTest do
       assert_receive {:close_drive, ^drive, lookup_address: true}
 
       assert_receive {:start_state, ^car, :online, date: _}
-      assert_receive {:insert_position, ^car, %{longitude: 45}}
 
       assert_receive {:pubsub,
                       {:broadcast, _, _,

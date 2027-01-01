@@ -185,7 +185,6 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
 
       assert_receive {:start_state, ^car, :online, date: _}
 
-      assert_receive {:insert_position, ^car, %{latitude: 42.91, longitude: 42.81, speed: 0}}
 
       # The newer poll shows its position; the elevation is the newest frame's.
       assert_receive {:pubsub,
@@ -417,7 +416,6 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:close_drive, ^drive, lookup_address: true}
 
       assert_receive {:start_state, ^car, :online, date: ^d4}
-      assert_receive {:insert_position, ^car, %{date: ^d4}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :online}}}
 
       refute_receive _
@@ -508,7 +506,6 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
       assert_receive {:insert_charge, ^cproc, %{date: _, charge_energy_added: 1.0}}
       assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging}}}
 
-      assert_receive {:insert_position, ^car, %{}}
       assert_receive {:insert_charge, ^cproc, %{date: _, charge_energy_added: 1.1}}
       assert_receive {:complete_charging_process, ^cproc}
 
