@@ -146,107 +146,6 @@ class Backfill:
 
     # -- ranges ----------------------------------------------
 
-    def apply_export_ranges(self, merged: MergedExport) -> None:
-        with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, extract(epoch FROM start_date)::bigint,
-                       COALESCE(extract(epoch FROM end_date)::bigint, extract(epoch FROM start_date)::bigint)
-                FROM drives WHERE car_id = %s
-                """,
-                (self.car_id,),
-            )
-            drive_windows = [(int(row_id), int(start), int(end)) for row_id, start, end in cur.fetchall()]
-
-        for drive in merged.drives:
-            drive_id = self._match_window(drive_windows, drive.start, drive.end)
-            if drive_id is None:
-                continue
-            with self.conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE drives SET
-                        start_ideal_range_km = COALESCE(start_ideal_range_km, %s),
-                        end_ideal_range_km   = COALESCE(end_ideal_range_km, %s),
-                        start_rated_range_km = COALESCE(start_rated_range_km, %s),
-                        end_rated_range_km   = COALESCE(end_rated_range_km, %s),
-                        start_km = COALESCE(start_km, %s),
-                        end_km   = COALESCE(end_km, %s)
-                    WHERE id = %s
-                    """,
-                    (
-                        drive.range_start,
-                        drive.range_end,
-                        drive.range_start,
-                        drive.range_end,
-                        drive.odometer_start,
-                        drive.odometer_end,
-                        drive_id,
-                    ),
-                )
-                if cur.rowcount:
-                    self._count("drives_ranges")
-
-        with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, extract(epoch FROM start_date)::bigint,
-                       COALESCE(extract(epoch FROM end_date)::bigint, extract(epoch FROM start_date)::bigint)
-                FROM charging_processes WHERE car_id = %s
-                """,
-                (self.car_id,),
-            )
-            charge_windows = [(int(row_id), int(start), int(end)) for row_id, start, end in cur.fetchall()]
-        for charge in merged.charges:
-            charge_id = self._match_window(charge_windows, charge.start, charge.end)
-            if charge_id is None:
-                continue
-            with self.conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE charging_processes SET
-                        start_ideal_range_km = COALESCE(start_ideal_range_km, %s),
-                        end_ideal_range_km   = COALESCE(end_ideal_range_km, %s),
-                        start_rated_range_km = COALESCE(start_rated_range_km, %s),
-                        end_rated_range_km   = COALESCE(end_rated_range_km, %s),
-                        start_battery_level  = COALESCE(start_battery_level, %s),
-                        end_battery_level    = COALESCE(end_battery_level, %s),
-                        charge_energy_added  = COALESCE(charge_energy_added, %s),
-                        charge_energy_used   = COALESCE(charge_energy_used, %s)
-                    WHERE id = %s
-                    """,
-                    (
-                        charge.range_start,
-                        charge.range_end,
-                        charge.range_start,
-                        charge.range_end,
-                        charge.soc_start,
-                        charge.soc_end,
-                        charge.energy_dc_kwh,
-                        charge.energy_input_kwh,
-                        charge_id,
-                    ),
-                )
-                if cur.rowcount:
-                    self._count("charges_ranges")
-        self.conn.commit()
-
-    @staticmethod
-    def _match_window(windows: list[tuple[int, int, int]], start: int, end: int) -> int | None:
-        """The row overlapping this record the most, or an exact-second match."""
-        best: tuple[int, float] | None = None
-        for row_id, row_start, row_end in windows:
-            if start == row_start:
-                return row_id
-            overlap = min(end, row_end) - max(start, row_start)
-            if overlap <= 0:
-                continue
-            duration = max(1, end - start)
-            ratio = overlap / duration
-            if ratio >= 0.5 and (best is None or ratio > best[1]):
-                best = (row_id, ratio)
-        return best[0] if best else None
-
     @staticmethod
     def _match(index: dict[int, int], epoch: int) -> int | None:
         for delta in range(MATCH_TOLERANCE_SECONDS + 1):
@@ -696,8 +595,6 @@ class Backfill:
 
     def run(self, merged: MergedExport | None) -> dict[str, int]:
         self.normalise_positions()
-        if merged is not None:
-            self.apply_export_ranges(merged)
         self.ranges_from_positions()
         self.fill_charge_ranges_from_soc()
         self.normalise_charge_samples()
