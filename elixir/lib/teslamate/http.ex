@@ -13,7 +13,7 @@ defmodule TeslaMate.HTTP do
       System.get_env("TESLA_API_HOST", "https://owner-api.teslamotors.com") => [
         size: System.get_env("TESLA_API_POOL_SIZE", "10") |> String.to_integer()
       ],
-      "https://nominatim.openstreetmap.org" => [size: 3] ++ nominatim_proxy,
+      TeslaMate.Locations.Geocoder.host() => [size: 3] ++ nominatim_proxy,
       "https://api.github.com" => [size: 1],
       System.get_env("TESLA_AUTH_HOST", "https://auth.tesla.com") => [
         protocols: [:http1, :http2],
@@ -32,7 +32,6 @@ defmodule TeslaMate.HTTP do
   @spec build_proxy_opts_from_env(binary) :: {:ok, keyword} | {:none, []} | {:error, []}
   defp build_proxy_opts_from_env(var) do
     url = System.get_env(var)
-    Logger.info("[proxy] read #{var}=#{inspect(url)}")
 
     case url do
       nil ->
@@ -45,28 +44,28 @@ defmodule TeslaMate.HTTP do
         cond do
           uri.scheme != "http" ->
             Logger.warning(
-              "[proxy] #{var}=#{inspect(url)} unsupported scheme=#{inspect(uri.scheme)} (only http). fallback: no proxy"
+              "[proxy] #{var} unsupported scheme (only http). fallback: no proxy"
             )
 
             {:error, []}
 
           is_nil(uri.host) or uri.host == "" ->
             Logger.warning(
-              "[proxy] #{var}=#{inspect(url)} invalid URI: missing host. fallback: no proxy"
+              "[proxy] #{var} invalid URI: missing host. fallback: no proxy"
             )
 
             {:error, []}
 
           not is_integer(uri.port) ->
             Logger.warning(
-              "[proxy] #{var}=#{inspect(url)} invalid URI: missing/invalid port. fallback: no proxy"
+              "[proxy] #{var} invalid URI: missing/invalid port. fallback: no proxy"
             )
 
             {:error, []}
 
           true ->
             opts = [conn_opts: [proxy: {:http, uri.host, uri.port, []}]]
-            Logger.info("[proxy] set http proxy host=#{uri.host} port=#{uri.port}")
+            Logger.info("[proxy] configured HTTP proxy")
             {:ok, opts}
         end
     end

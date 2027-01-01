@@ -28,6 +28,8 @@ defmodule TeslaMate.Application do
           TeslaMate.Api,
           TeslaMate.Updater,
           {Phoenix.PubSub, name: TeslaMate.PubSub},
+          {TeslaMate.Mutex, name: TeslaMate.Settings.language_change_mutex()},
+          {TeslaMate.Mutex, TeslaMate.Locations.nominatim_mutex()},
           TeslaMateWeb.Endpoint,
           {Task.Supervisor, name: TeslaMate.TaskSupervisor},
           TeslaMate.Terrain,
@@ -45,10 +47,11 @@ defmodule TeslaMate.Application do
           TeslaMate.Api,
           TeslaMate.Updater,
           {Phoenix.PubSub, name: TeslaMate.PubSub},
+          {TeslaMate.Mutex, name: TeslaMate.Settings.language_change_mutex()},
+          {TeslaMate.Mutex, TeslaMate.Locations.nominatim_mutex()},
           TeslaMateWeb.Endpoint,
           {Task.Supervisor, name: TeslaMate.TaskSupervisor},
           {TeslaMate.Terrain, disabled: true},
-          {TeslaMate.Repair, limit: 250},
           {TeslaMate.Import, directory: import_directory}
         ]
     end

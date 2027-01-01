@@ -1,19 +1,54 @@
 defmodule TeslaMate.Locations.Geocoder do
   alias TeslaMate.Locations.Address
 
+  @default_host "https://nominatim.openstreetmap.org"
+
+  @doc """
+  The Nominatim server addresses are looked up on: `NOMINATIM_API_HOST`, or the public
+  server of OpenStreetMap when it is unset or empty.
+
+  Raises an `ArgumentError` naming the variable when the value is not an `http` or
+  `https` URL with a host, so a wrong value stops TeslaMate with a readable message.
+  """
+  def host do
+    case System.get_env("NOMINATIM_API_HOST", "") |> String.trim() do
+      "" -> @default_host
+      value -> validate_host!(value)
+    end
+  end
+
+  defp validate_host!(value) do
+    valid =
+      with {:ok, uri} <- URI.new(value) do
+        uri.scheme in ["http", "https"] and is_binary(uri.host) and uri.host != "" and
+          uri.port in 1..65535 and is_nil(uri.userinfo) and is_nil(uri.query) and
+          is_nil(uri.fragment) and uri.path in [nil, "", "/"] and
+          not String.match?(value, ~r/[\s\\]/u) and not String.ends_with?(String.trim_trailing(value, "/"), ":")
+      end
+
+    if valid == true do
+      String.trim_trailing(value, "/")
+    else
+      raise ArgumentError, "NOMINATIM_API_HOST must be an HTTP(S) origin with no credentials, path, query or fragment"
+    end
+  end
+
   defp client do
     Tesla.client(
       [
-        {Tesla.Middleware.BaseUrl, "https://nominatim.openstreetmap.org"},
+        {Tesla.Middleware.BaseUrl, host()},
         {Tesla.Middleware.Headers, [{"user-agent", "TeslaMate/#{TeslaMate.Version.version()}"}]},
-        Tesla.Middleware.JSON,
-        {Tesla.Middleware.Logger, debug: true, level: &log_level/1}
+        Tesla.Middleware.JSON
       ],
       {Tesla.Adapter.Finch, name: TeslaMate.HTTP, receive_timeout: 30_000}
     )
   end
 
   defp get(url, opts), do: Tesla.get(client(), url, opts)
+
+  # Spaces the requests, see Nominatim's usage policy
+  def now, do: System.monotonic_time(:millisecond)
+  def pause(ms), do: Process.sleep(ms)
 
   def reverse_lookup(lat, lon, lang \\ "en") do
     opts = [
@@ -52,9 +87,10 @@ defmodule TeslaMate.Locations.Geocoder do
 
     with {:ok, raw_addresses} <- query("/lookup", lang, params) do
       addresses =
-        Enum.map(raw_addresses, fn attrs ->
+        Enum.flat_map(raw_addresses, fn attrs ->
           case into_address(attrs) do
-            {:ok, address} -> address
+            {:ok, address} -> [address]
+            {:error, :no_osm_identity} -> []
             {:error, reason} -> throw({:invalid_address, reason})
           end
         end)
@@ -70,7 +106,7 @@ defmodule TeslaMate.Locations.Geocoder do
     case get(url, query: params, headers: [{"Accept-Language", lang}]) do
       {:ok, %Tesla.Env{status: 200, body: body}} -> {:ok, body}
       {:ok, %Tesla.Env{body: %{"error" => reason}}} -> {:error, reason}
-      {:ok, %Tesla.Env{} = env} -> {:error, reason: "Unexpected response", env: env}
+      {:ok, %Tesla.Env{status: status}} -> {:error, {:unexpected_response, status}}
       {:error, reason} -> {:error, reason}
     end
   end
@@ -112,21 +148,24 @@ defmodule TeslaMate.Locations.Geocoder do
   # state: ranks 5-9
   @state_labels ~w(state province territory)
 
-  defp into_address(%{"error" => "Unable to geocode"} = raw) do
-    unknown_address = %{
-      display_name: "Unknown",
-      osm_type: "unknown",
-      osm_id: 0,
-      latitude: 0.0,
-      longitude: 0.0,
-      raw: raw
-    }
-
-    {:ok, unknown_address}
+  defp into_address(%{"error" => "Unable to geocode"}) do
+    {:error, :no_osm_identity}
   end
 
   defp into_address(%{"error" => reason}) do
     {:error, {:geocoding_failed, reason}}
+  end
+
+  # A server that holds only an extract (one country, say) answers a point
+  # outside it with the country alone, without osm_id and osm_type. Without
+  # them the result cannot be stored as an address, so it counts as unknown.
+  defp into_address(%{"osm_id" => id, "osm_type" => type})
+       when not is_integer(id) or id < 1 or type not in ["node", "way", "relation"] do
+    {:error, :no_osm_identity}
+  end
+
+  defp into_address(raw) when not is_map_key(raw, "osm_id") or not is_map_key(raw, "osm_type") do
+    {:error, :no_osm_identity}
   end
 
   defp into_address(raw) do
@@ -161,7 +200,4 @@ defmodule TeslaMate.Locations.Geocoder do
     with nil <- Map.get(address, label), do: get_first(address, labels)
   end
 
-  defp log_level({:ok, %Tesla.Env{} = env}) when env.status >= 400, do: :warning
-  defp log_level({:ok, %Tesla.Env{}}), do: :info
-  defp log_level({:error, _reason}), do: :error
 end

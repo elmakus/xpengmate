@@ -91,7 +91,7 @@ defmodule TeslaMate.LogChargingTest do
       assert cproc.address == nil
     end
 
-    test "saves dummy address if geocoding failed" do
+    test "does not attach a dummy address if geocoding failed" do
       car = car_fixture()
 
       assert {:ok, cproc} =
@@ -100,19 +100,7 @@ defmodule TeslaMate.LogChargingTest do
       assert cproc.car_id == car.id
       assert cproc.position.latitude == Decimal.new("-89.900000")
       assert cproc.position.longitude == Decimal.new("-99.900000")
-      assert not is_nil(cproc.address_id)
-
-      assert %Locations.Address{
-               osm_id: 0,
-               osm_type: "unknown",
-               display_name: "Unknown",
-               latitude: latitude,
-               longitude: longitude,
-               raw: %{"error" => "Unable to geocode"}
-             } = cproc.address
-
-      assert latitude == Decimal.new("0.000000")
-      assert longitude == Decimal.new("0.000000")
+      assert cproc.address_id == nil and cproc.address == nil
     end
   end
 

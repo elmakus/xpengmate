@@ -2105,6 +2105,10 @@ defmodule TeslaMate.Vehicles.Vehicle do
   defp start_state(data, car, state, vehicle),
     do: call(data.deps.log, :start_state, [car, state, date_opts(vehicle, data)])
 
+  defp locate_committed(record, %Data{deps: %{log: Log}, import?: false}),
+    do: TeslaMate.Repair.after_commit(record, true)
+  defp locate_committed(_record, _data), do: :ok
+
   defp open_drive(data, date) do
     open_session(data, Log.Drive, fn -> call(data.deps.log, :start_drive, [data.car, date]) end)
   end
@@ -2254,6 +2258,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
             cproc
           end)
 
+        locate_committed(cproc, data)
         ["Charging", "SOC: #{lvl}%", geofence_name(cproc.geofence)]
         |> Enum.reject(&is_nil/1)
         |> Enum.join(" / ")
@@ -2331,7 +2336,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
   end
 
   defp end_drive(vehicle, position, %Data{current_drive: drv} = data) do
-    {:ok, {pos, %Log.Drive{distance: km, duration_min: min}}} =
+    {:ok, {pos, %Log.Drive{distance: km, duration_min: min} = drive}} =
       Repo.transaction(fn ->
         {:ok, pos} =
           call(data.deps.log, :insert_position, [drv, position])
@@ -2342,6 +2347,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         {pos, drive}
       end)
 
+    locate_committed(drive, data)
     Logger.info("End of drive initiated by: #{inspect(vehicle.drive_state)}")
     Logger.info("Driving / Ended / #{km && round(km)} km – #{min} min", car_id: data.car.id)
 

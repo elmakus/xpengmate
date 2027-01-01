@@ -30,8 +30,31 @@ from export_parser import validate_destinations
 _LOGGER = logging.getLogger("xpengmate.backfill")
 
 NOMINATIM = "https://nominatim.openstreetmap.org"
-USER_AGENT = "XpengMate/4.4 (self-hosted XPENGMate history import)"
+USER_AGENT = "XpengMate (self-hosted XPENGMate history import)"
 MATCH_TOLERANCE_SECONDS = 5
+
+
+def nominatim_origin(value: str | None) -> str:
+    value = (value or "").strip()
+    if not value:
+        return NOMINATIM
+    try:
+        url = urllib.parse.urlsplit(value)
+        if (url.scheme in ("http", "https") and url.hostname and url.username is None
+                and url.password is None and url.path in ("", "/")
+                and not any(c in value for c in ("?", "#", "\\"))
+                and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)
+                and not url.netloc.endswith(":") and url.port != 0):
+            return value.rstrip("/")
+    except ValueError:
+        pass
+    raise ValueError("NOMINATIM_API_HOST must be an HTTP(S) origin")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    # A private geocoder must not forward a coordinate to another server.
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 
 def _utc(epoch: int) -> dt.datetime:
@@ -46,6 +69,7 @@ def _epoch(value: dt.datetime | None) -> int | None:
 
 class Backfill:
     def __init__(self, dsn: str, vin: str, usable_kwh: float, *, geocode: bool = False, conn=None) -> None:
+        self.geocoder_origin = nominatim_origin(os.getenv("NOMINATIM_API_HOST")) if geocode else None
         self.usable_kwh = capacity(usable_kwh)
         self._owns_connection = conn is None
         self.conn = conn if conn is not None else psycopg.connect(dsn, autocommit=False)
@@ -357,7 +381,9 @@ class Backfill:
         return candidates[0] if len(candidates)==1 else None
 
     def _reverse_geocode(self, latitude: float, longitude: float) -> dict[str, Any] | None:
-        delay = 1.1 - (time.monotonic() - self._last_geocode)
+        if not self.geocode or not self.geocoder_origin:
+            return None
+        delay = 1.5 - (time.monotonic() - self._last_geocode)
         if delay > 0:
             time.sleep(delay)
         self._last_geocode = time.monotonic()
@@ -365,33 +391,34 @@ class Backfill:
             {"format": "jsonv2", "lat": f"{latitude:.6f}", "lon": f"{longitude:.6f}", "zoom": 18, "addressdetails": 1}
         )
         request = urllib.request.Request(
-            f"{NOMINATIM}/reverse?{query}", headers={"User-Agent": USER_AGENT}
+            f"{self.geocoder_origin}/reverse?{query}", headers={"User-Agent": USER_AGENT}
         )
         try:
-            with urllib.request.urlopen(request, timeout=15) as response:
+            with urllib.request.build_opener(_NoRedirect()).open(request, timeout=15) as response:
                 payload = json.loads(response.read())
-        except Exception as exc:  # noqa: BLE001 - geocoding is best effort
-            _LOGGER.warning("reverse geocode %.5f,%.5f failed: %s", latitude, longitude, exc)
+        except (OSError, ValueError):
+            _LOGGER.warning("Reverse geocode unavailable")
             return None
         self._geocodes += 1
         if self._geocodes % 10 == 0:
             _LOGGER.info("geocoded %d locations", self._geocodes)
-        return payload
+        return payload if isinstance(payload, dict) else None
 
     def _insert_address(self, payload: dict[str, Any], latitude: float, longitude: float) -> int | None:
         osm_id = payload.get("osm_id")
         osm_type = payload.get("osm_type")
-        if osm_id is not None and osm_type is not None:
-            with self.conn.cursor() as cur:
-                cur.execute(
-                    "SELECT id FROM addresses WHERE osm_id = %s AND osm_type = %s",
-                    (int(osm_id), str(osm_type)),
-                )
-                row = cur.fetchone()
-            if row:
-                address_id = int(row[0])
-                self._addresses.append((address_id, latitude, longitude))
-                return address_id
+        if type(osm_id) is not int or osm_id <= 0 or osm_type not in ("node", "way", "relation"):
+            return None
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM addresses WHERE osm_id = %s AND osm_type = %s",
+                (int(osm_id), str(osm_type)),
+            )
+            row = cur.fetchone()
+        if row:
+            address_id = int(row[0])
+            self._addresses.append((address_id, latitude, longitude))
+            return address_id
         details = payload.get("address") or {}
         road = details.get("road")
         house_number = details.get("house_number")

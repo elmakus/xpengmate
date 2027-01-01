@@ -313,7 +313,11 @@ rated range on charge samples (battery capacity/cycles), `cars.efficiency`,
 `positions.drive_id`, and start/end/charge addresses via Nominatim only when explicitly permitted. External geocoding is off by default; set
 `ENABLE_EXTERNAL_GEOCODING=true` on services that may submit coordinates, or pass
 `--geocode` for one backfill. `--no-geocode` overrides this for a backfill. Existing addresses
-and local geofences need no external lookup. It reads every uploaded zip and is idempotent:
+and local geofences need no external lookup. To use a private Nominatim server, set
+`NOMINATIM_API_HOST` to its HTTP(S) origin in each service. An unset or blank value
+uses the public OSM server only when lookup is enabled. Invalid origins are rejected;
+there is no fallback from a failed private server. The app and Python backfill do not
+share a request-rate limiter: schedule opt-in backfills separately. It reads every uploaded zip and is idempotent:
 
 ```bash
 docker exec xpengmate_history_1 python backfill_teslamate.py

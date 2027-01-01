@@ -139,7 +139,7 @@ defmodule TeslaMate.LocationsAddressesTest do
       assert {:error, :missing_coordinates} =
                Locations.find_address(%{latitude: nil, longitude: nil})
 
-      assert :ok = Locations.refresh_addresses("en")
+      assert {:ok, []} = Locations.fetch_localized_addresses("en")
       assert [^existing] = Repo.all(Address)
     end
 
@@ -148,12 +148,13 @@ defmodule TeslaMate.LocationsAddressesTest do
       {:ok, car} = Log.create_car(%{eid: 218, vid: 218, vin: "SYNTH218", model: "M3"})
       {:ok, drive} = Log.start_drive(car)
 
+      t = DateTime.utc_now()
       {:ok, start} =
-        Log.insert_position(drive, %{date: DateTime.utc_now(), latitude: 0, longitude: 0})
+        Log.insert_position(drive, %{date: t, gps_as_of: t, latitude: 0, longitude: 0})
 
       {:ok, stop} =
         Log.insert_position(drive, %{
-          date: DateTime.utc_now(),
+          date: DateTime.add(t, 1), gps_as_of: DateTime.add(t, 1),
           latitude: 52.019687,
           longitude: 8.526041
         })
@@ -180,6 +181,19 @@ defmodule TeslaMate.LocationsAddressesTest do
       assert Repo.get!(Address, updated.end_address_id).city == "Bielefeld"
     end
 
+    test "repair never sends legacy coordinates lacking an in-session acquisition" do
+      alias TeslaMate.{Log, Repair}
+      {:ok, car} = Log.create_car(%{eid: 219, vid: 219, vin: "SYNTH219", model: "M3"})
+      {:ok, drive} = Log.start_drive(car)
+      t = DateTime.utc_now()
+      {:ok, point} = Log.insert_position(drive, %{date: t, latitude: 0, longitude: 0})
+      from(d in Log.Drive, where: d.id == ^drive.id)
+      |> Repo.update_all(set: [start_position_id: point.id, end_position_id: point.id])
+      assert {:noreply, _} = Repair.handle_cast(:repair, %Repair.State{limit: 10})
+      refute Repo.exists?(Address)
+      refute Repo.get!(Log.Drive, drive.id).end_address_id
+    end
+
     test "looks up and creates a new address" do
       assert {:ok, %Address{} = address} =
                Locations.find_address(%{latitude: 52.019596, longitude: 8.526318})
@@ -194,6 +208,35 @@ defmodule TeslaMate.LocationsAddressesTest do
                Locations.find_address(%{latitude: 52.019687, longitude: 8.526041})
 
       assert [^address] = Repo.all(Address)
+    end
+
+    test "spaces the lookups of all processes" do
+      # Nominatim has had a break since the requests of earlier tests
+      :ok = GeocoderMock.advance(:timer.minutes(1))
+      :ok = GeocoderMock.report_pauses()
+
+      lookup = fn position -> Task.async(fn -> Locations.find_address(position) end) end
+
+      tasks = [
+        lookup.(%{latitude: 52.019596, longitude: 8.526318}),
+        lookup.(%{latitude: 52.514521, longitude: 13.350144})
+      ]
+
+      assert [{:ok, %Address{}}, {:ok, %Address{}}] = Task.await_many(tasks)
+
+      # one of them right away, the other one after the interval
+      assert_received {:pause, 1500, checked_out?: false}
+      refute_received {:pause, _, _}
+    end
+
+    test "returns the error if the lookup fails" do
+      assert {:error, :induced_error} = Locations.find_address(%{latitude: 89.9, longitude: 99.9})
+      assert [] = Repo.all(Address)
+    end
+
+    test "an unknown-address placeholder has no OSM identity or stored location" do
+      assert {:error, :no_osm_identity} = Locations.find_address(%{latitude: -89.9, longitude: -99.9})
+      refute Repo.exists?(Address)
     end
   end
 end

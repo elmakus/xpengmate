@@ -395,7 +395,13 @@ defmodule TeslaMate.Log do
     |> Repo.insert()
   end
 
-  def close_drive(%Drive{id: id} = drive, opts \\ []) do
+  def close_drive(%Drive{} = drive, opts \\ []) do
+    with {:ok, closed} <- close_drive_record(drive) do
+      {:ok, TeslaMate.Repair.after_commit(closed, Keyword.get(opts, :lookup_address, true))}
+    end
+  end
+
+  defp close_drive_record(%Drive{id: id} = drive) do
     drive = Repo.preload(drive, [:car])
 
     drive_data =
@@ -504,8 +510,6 @@ defmodule TeslaMate.Log do
     case Repo.one(query) do
       %{count: count, distance: distance} = attrs
       when count >= 2 and is_number(distance) and distance >= 0.01 ->
-        lookup_address = Keyword.get(opts, :lookup_address, true)
-
         fixes =
           from p in Position,
             where: p.drive_id == ^id and not is_nil(p.latitude) and not is_nil(p.longitude)
@@ -520,15 +524,6 @@ defmodule TeslaMate.Log do
         }
 
         attrs =
-          if lookup_address do
-            attrs
-            |> put_address(:start_address_id, start_pos)
-            |> put_address(:end_address_id, end_pos)
-          else
-            attrs
-          end
-
-        attrs =
           attrs
           |> put_geofence(:start_geofence_id, start_pos)
           |> put_geofence(:end_geofence_id, end_pos)
@@ -541,19 +536,6 @@ defmodule TeslaMate.Log do
         drive
         |> Drive.changeset(%{distance: 0, duration_min: 0})
         |> Repo.delete()
-    end
-  end
-
-  defp put_address(attrs, _key, nil), do: attrs
-
-  defp put_address(attrs, key, position) do
-    case Locations.find_address(position) do
-      {:ok, %Locations.Address{id: id}} ->
-        Map.put(attrs, key, id)
-
-      {:error, reason} ->
-        Logger.warning("Address not found: #{inspect(reason)}")
-        attrs
     end
   end
 
@@ -595,8 +577,9 @@ defmodule TeslaMate.Log do
         end
 
       accepted = if timely_charge_fix?(position, charge_date), do: position
-      save_charge!(id, charge_date, accepted, opts)
+      save_charge!(id, charge_date, accepted)
     end)
+    |> locate_charge(opts)
   end
 
   def start_charging_process(%Car{id: id} = car, attrs, charge_date, opts)
@@ -619,8 +602,9 @@ defmodule TeslaMate.Log do
         insert_charge_position!(car, Map.merge(attrs, %{latitude: nil, longitude: nil, elevation: nil, gps_as_of: nil}))
       end
 
-      save_charge!(id, charge_date, accepted, opts)
+      save_charge!(id, charge_date, accepted)
     end)
+    |> locate_charge(opts)
   end
 
   defp lock_charge_car(id) when is_integer(id),
@@ -668,22 +652,18 @@ defmodule TeslaMate.Log do
 
   defp timely_charge_fix?(_, _), do: false
 
-  defp save_charge!(id, charge_date, position, opts) do
-    address_id =
-      if position && Keyword.get(opts, :lookup_address, true) do
-        case Locations.find_address(position) do
-          {:ok, %Locations.Address{id: found}} -> found
-          {:error, _} -> nil
-        end
-      end
+  defp locate_charge({:ok, charge}, opts),
+    do: {:ok, TeslaMate.Repair.after_commit(charge, Keyword.get(opts, :lookup_address, true))}
+  defp locate_charge(error, _opts), do: error
 
+  defp save_charge!(id, charge_date, position) do
     geofence_id =
       if position do
         with %GeoFence{id: found} <- Locations.find_geofence(position), do: found
       end
 
     case %ChargingProcess{car_id: id, position_id: position && position.id,
-                          geofence_id: geofence_id, address_id: address_id}
+                          geofence_id: geofence_id}
          |> ChargingProcess.changeset(%{start_date: charge_date})
          |> Repo.insert() do
       {:ok, charge} -> Repo.preload(charge, [:position, :address, :geofence])
