@@ -728,7 +728,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                         parts={d.path:d for d in merged.files}
                         for item in fresh:
                             data=parts[item["path"]]
-                            proof={"version":1,"stages":list(STAGES),"coverage":[item["lo"],item["hi"]],
+                            proof={"version":1,"odometer_provenance":"tracked","stages":list(STAGES),"coverage":[item["lo"],item["hi"]],
                                    "aliases":sorted(set(item["aliases"])-{Path(item["path"]).name}),
                                    "inputs":constituent_shas,"targets":targets,"charge_edges":item["charge_edges"],
                                    "rows":{"drives":len(merged.drives),"charges":len(merged.charges)}}
