@@ -620,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
         if paths:
             validate_destinations(conn, paths, args.vin)
         backfill = Backfill(args.database_url,args.vin,float(args.usable_kwh),geocode=args.geocode and not args.no_geocode,conn=conn)
-        stats = backfill.run(parse_files(paths) if paths else None)
+        stats = backfill.run(parse_files(paths,verified_vin=args.vin.strip().upper()) if paths else None)
     print(json.dumps(stats, indent=2, sort_keys=True))
     return 0
 

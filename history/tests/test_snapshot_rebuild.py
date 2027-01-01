@@ -15,6 +15,27 @@ class SnapshotTests(unittest.TestCase):
                 with self.assertRaises(ApiError):
                     list(client.pages("trips"))
 
+    def test_inconsistent_intermediate_total_duplicate_page_and_terminal_cursor_hold(self):
+        client=XpengDataApi("http://synthetic.invalid","fixture")
+        first={"data":[{"id":1}],"pagination":{"has_more":True,"next_cursor":"a","total":2}}
+        for second in ({"data":[{"id":2}],"pagination":{"has_more":False}},
+                       {"data":[{"id":1}],"pagination":{"has_more":False,"total":2}},
+                       {"data":[{"id":2}],"pagination":{"has_more":False,"next_cursor":"b","total":2}}):
+            with self.subTest(second=second),patch.object(client,"_request",side_effect=[first,second]),self.assertRaises(ApiError):
+                client.collect("trips")
+
+    def test_offset_source_holds_when_a_stable_identity_shifts_across_pages(self):
+        from evconduit import Evconduit,EvconduitError
+        api=Evconduit("http://synthetic.invalid","fixture")
+        with patch.object(api,"_get",side_effect=[([{"id":1},{"id":2}],"0-1/3"),([{"id":2}],"2-2/3")]),self.assertRaises(EvconduitError):
+            list(api._pages("synthetic",{"order":"recorded_at.asc"}))
+
+    def test_cumulative_input_rejects_negative_and_nonfinite_but_preserves_zero(self):
+        row=dict(vin="CAR",started_at="2026-01-01T01:00:00Z",ended_at="2026-01-01T02:00:00Z",energy_input_kwh=0)
+        self.assertEqual(validated_rows([row],"CAR","sessions"),[row])
+        for value in (-1,float("nan"),float("inf")):
+            with self.assertRaises(ValueError):validated_rows([dict(row,energy_input_kwh=value)],"CAR","sessions")
+
     def test_blank_or_masked_destination_is_rejected_before_fetch_or_database(self):
         import api_import
         for vin in ("   ", "SYNTH-*"):
@@ -146,3 +167,19 @@ class SnapshotDBTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"changed"):
             self.apply([dict(self.trip,distance_km=11)])
         self.assertEqual(self.rows(),manual)
+
+    def test_unattributed_legacy_or_lost_receipt_cannot_advance_manifest(self):
+        self.apply([self.trip])
+        before=self.rows()
+        conn=self.store.conn
+        get=lambda:conn.execute("SELECT manifest FROM xpengmate_snapshot WHERE car_id=%s AND source='api'",(self.store.car_id,)).fetchone()
+        original=get()
+        conn.execute("UPDATE xpengmate_import SET source_key=substr(source_key,5) WHERE kind='drive' AND target_id=%s",(before[0][0],))
+        conn.commit()
+        with self.assertRaisesRegex(ValueError,"ownership"):
+            self.apply([dict(self.trip,distance_km=22)])
+        self.assertEqual(get(),original)
+        conn.execute("DELETE FROM xpengmate_snapshot WHERE car_id=%s",(self.store.car_id,));conn.commit()
+        with self.assertRaisesRegex(ValueError,"legacy"):
+            self.apply([dict(self.trip,distance_km=22)])
+        self.assertIsNone(get());self.assertEqual(self.rows(),before)
