@@ -89,10 +89,10 @@
         "start_address_id": "address_1",
         "start_date": "2024-01-01T00:00:20.000000",
         "start_geofence_id": null,
-        "start_ideal_range_km": "402.34",
+        "start_ideal_range_km": null,
         "start_km": 16093.600934,
         "start_position_id": "position_2",
-        "start_rated_range_km": "386.24"
+        "start_rated_range_km": null
       }
     ],
     "geofences": [],
