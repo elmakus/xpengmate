@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any
 
-from export_parser import ordered_samples
+from export_parser import MAX_STEP_SECONDS, _ordered, _stage
 
 _LOGGER = logging.getLogger("xpengmate.export")
 
@@ -31,25 +31,19 @@ ODOMETER_MAX = 2_000_000.0
 TOLERANCE_SECONDS = 5
 
 
-def iter_samples(zip_path: str) -> Iterator[tuple[int | float, dict]]:
-    for timer, row in ordered_samples([zip_path]):
-        yield timer, {"soc": row.get("soc"), "range_km": row.get("range"),
-                      "odometer_km": row.get("odometer")}
-
-
 def _clean(sample: dict) -> tuple[int | None, float | None, float | None]:
     soc = sample.get("soc")
-    if soc is not None and (soc < 0 or soc >= SOC_SENTINEL):
+    if soc is not None and (soc < 0 or soc > 100):
         soc = None
-    odometer = sample.get("odometer_km")
+    odometer = sample.get("odometer")
     if odometer is not None and (odometer < 0 or odometer > ODOMETER_MAX):
         odometer = None
-    range_km = sample.get("range_km")
+    range_km = sample.get("range")
     if range_km is not None and (range_km <= 0 or range_km > RANGE_SENTINEL):
         range_km = None
     return (
         int(round(soc)) if soc is not None else None,
-        round(odometer, 1) if odometer is not None else None,
+        odometer,
         round(range_km, 2) if range_km is not None else None,
     )
 
@@ -72,101 +66,69 @@ def resolve_zip(path: str) -> str:
     raise FileNotFoundError(f"no export zip at {path}")
 
 
-def enrich(store: Any, zip_path: str) -> int:
-    """Join the export onto this car's positions, then re-derive drive ranges."""
-    zip_path = resolve_zip(zip_path)
-    with store.conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT id, extract(epoch FROM date)::bigint
-            FROM positions
-            WHERE car_id = %s
-            ORDER BY date
-            """,
-            (store.car_id,),
-        )
-        positions = [(int(row[0]), int(row[1])) for row in cur.fetchall()]
-    if not positions:
-        _LOGGER.warning("no positions to enrich")
-        return 0
+def _nearest(db, timestamp, low, high, vin):
+    best = [None, None, None]
+    distance = [float("inf")] * 3
+    left = right = None
+    for sec, row in _ordered(db, bounds=(low, high)):
+        if row.get("vin") != vin:
+            continue
+        tick = round(sec * 1_000_000)
+        if tick <= timestamp:
+            left = tick
+        if tick >= timestamp and right is None:
+            right = tick
+        delta = abs(tick - timestamp)
+        for index, (field, value) in enumerate(zip(("soc","odometer","range"), _clean(row))):
+            if delta == 0 and field in row.get("_conflicts", ()):
+                best[index], distance[index] = None, 0
+                continue
+            if value is None:
+                continue
+            if delta < distance[index]:
+                best[index], distance[index] = value, delta
+            elif delta == distance[index] and value != best[index]:
+                best[index] = None
+    # Do not extrapolate beyond observations or across a recording gap.
+    if left is None or right is None or right - left > MAX_STEP_SECONDS * 1_000_000:
+        return (None, None, None)
+    return tuple(best)
 
-    samples = iter_samples(zip_path)
-    pending = next(samples, None)
-    previous: tuple[int, dict] | None = None
-    updates: list[tuple[int, int, float | None, float | None, float | None]] = []
+
+def enrich(store: Any, paths: str | list[str]) -> int:
+    """Only fill missing position fields; a sparse route cannot repair a drive summary."""
+    files = [resolve_zip(paths)] if isinstance(paths, str) else paths
     matched = 0
-    for position_id, epoch_seconds in positions:
-        while pending is not None and pending[0] < epoch_seconds - TOLERANCE_SECONDS:
-            previous = pending
-            pending = next(samples, None)
-        chosen = None
-        if pending is not None and abs(pending[0] - epoch_seconds) <= TOLERANCE_SECONDS:
-            chosen = pending
-        elif previous is not None and abs(previous[0] - epoch_seconds) <= TOLERANCE_SECONDS:
-            chosen = previous
-        if chosen is None:
-            continue
-        soc, odometer, range_km = _clean(chosen[1])
-        if soc is None and odometer is None and range_km is None:
-            continue
-        updates.append((position_id, soc, odometer, range_km))
-        matched += 1
-
-    _LOGGER.info(
-        "export covers %d of %d positions (%.1f%%)",
-        matched,
-        len(positions),
-        100.0 * matched / len(positions),
-    )
-    with store.conn.cursor() as cur:
-        cur.executemany(
-            """
-            UPDATE positions
-            SET battery_level = COALESCE(%s, battery_level),
-                usable_battery_level = COALESCE(%s, usable_battery_level),
-                odometer = COALESCE(%s, odometer),
-                est_battery_range_km = COALESCE(%s, est_battery_range_km),
-                ideal_battery_range_km = COALESCE(%s, ideal_battery_range_km)
-            WHERE id = %s
-            """,
-            [
-                (soc, soc, odometer, range_km, range_km, position_id)
-                for position_id, soc, odometer, range_km in updates
-            ],
-        )
-        # Drive-level range figures, from the enriched positions. TeslaMate's
-        # efficiency dashboards use (start_range - end_range), and a live logger
-        # fills these when it closes a drive.
-        cur.execute(
-            """
-            UPDATE drives d SET
-                start_ideal_range_km = first.ideal_battery_range_km,
-                end_ideal_range_km   = last.ideal_battery_range_km,
-                start_rated_range_km = first.ideal_battery_range_km,
-                end_rated_range_km   = last.ideal_battery_range_km,
-                start_km = COALESCE(first.odometer, d.start_km),
-                end_km   = COALESCE(last.odometer, d.end_km)
-            FROM (
-                SELECT DISTINCT ON (drive_id)
-                    drive_id, ideal_battery_range_km, odometer
-                FROM positions
-                WHERE car_id = %s AND drive_id IS NOT NULL
-                ORDER BY drive_id, date ASC
-            ) first,
-            (
-                SELECT DISTINCT ON (drive_id)
-                    drive_id, ideal_battery_range_km, odometer
-                FROM positions
-                WHERE car_id = %s AND drive_id IS NOT NULL
-                ORDER BY drive_id, date DESC
-            ) last
-            WHERE d.id = first.drive_id
-              AND d.id = last.drive_id
-              AND d.car_id = %s
-            """,
-            (store.car_id, store.car_id, store.car_id),
-        )
-        drives = cur.rowcount
+    with _stage(files) as db:
+        first, last = db.execute("SELECT min(t),max(t) FROM samples").fetchone()
+        if first is None:
+            return 0
+        with store.conn.cursor(name="export_positions") as points, store.conn.cursor() as writer:
+            points.execute("""
+                SELECT p.id,(extract(epoch FROM p.date)*1000000)::bigint,
+                    (extract(epoch FROM d.start_date)*1000000)::bigint,
+                    (extract(epoch FROM d.end_date)*1000000)::bigint,
+                    p.battery_level,p.odometer,p.est_battery_range_km
+                FROM positions p LEFT JOIN drives d ON d.id=p.drive_id AND d.car_id=p.car_id
+                WHERE p.car_id=%s
+                  AND p.date BETWEEN (to_timestamp(%s) AT TIME ZONE 'UTC')
+                                 AND (to_timestamp(%s) AT TIME ZONE 'UTC')
+                  AND (p.battery_level IS NULL OR p.odometer IS NULL OR p.est_battery_range_km IS NULL)
+                ORDER BY p.date,p.id""", (store.car_id,first / 1e6,last / 1e6))
+            for ident, tick, start, end, *old in points:
+                window = TOLERANCE_SECONDS * 1_000_000
+                values = _nearest(db, tick, max(tick-window, start if start is not None else first),
+                                  min(tick+window, end if end is not None else last), store.vin.upper())
+                if not any(val is not None and prev is None for val,prev in zip(values,old)):
+                    continue
+                writer.execute("""
+                    UPDATE positions SET battery_level=coalesce(battery_level,%s),
+                        odometer=coalesce(odometer,%s), est_battery_range_km=coalesce(est_battery_range_km,%s)
+                    WHERE id=%s AND car_id=%s AND odometer IS NOT DISTINCT FROM %s""", (*values, ident, store.car_id, old[1]))
+                matched += writer.rowcount
+                if writer.rowcount and old[1] is None and values[1] is not None:
+                    writer.execute("""INSERT INTO xpengmate_import(kind,source_key,target_id)
+                        VALUES ('export-derived-odometer',%s,%s) ON CONFLICT(kind,source_key) DO NOTHING""",
+                        (f"{store.vin.upper()}:{ident}",ident))
     store.conn.commit()
-    _LOGGER.info("enriched drives: %d", drives)
     return matched
