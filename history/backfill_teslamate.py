@@ -40,6 +40,7 @@ from typing import Any
 
 import psycopg
 
+from location_evidence import session_positions
 from export_parser import Charge, Drive, MergedExport, parse_files, validate_destinations
 
 _LOGGER = logging.getLogger("xpengmate.backfill")
@@ -61,7 +62,7 @@ def _epoch(value: dt.datetime | None) -> int | None:
 
 
 class Backfill:
-    def __init__(self, dsn: str, vin: str, usable_kwh: float, *, geocode: bool = True) -> None:
+    def __init__(self, dsn: str, vin: str, usable_kwh: float, *, geocode: bool = False) -> None:
         self.conn = psycopg.connect(dsn, autocommit=False)
         self.vin = vin
         self.usable_kwh = usable_kwh
@@ -627,7 +628,10 @@ class Backfill:
                 UPDATE positions p SET drive_id = d.id
                 FROM drives d
                 WHERE p.drive_id IS NULL AND p.car_id = d.car_id AND d.car_id = %s
-                  AND p.date BETWEEN d.start_date AND COALESCE(d.end_date, d.start_date)
+                  AND p.date >= d.start_date AND p.date < d.end_date
+                  AND NOT EXISTS (SELECT 1 FROM drives other WHERE other.car_id=d.car_id
+                      AND other.id<>d.id AND p.date >= other.start_date
+                      AND (other.end_date IS NULL OR p.date<=other.end_date))
                 """,
                 (self.car_id,),
             )
@@ -650,7 +654,7 @@ class Backfill:
                     (drive_id,),
                 )
                 start_address, end_address = cur.fetchone()
-            positions = self._position_ids(start, end)
+            positions = session_positions(self.conn,self.car_id,start,end,drive_id=drive_id)
             if positions is None:
                 continue
             for position_id, column in ((positions[0], "start"), (positions[1], "end")):
@@ -667,22 +671,6 @@ class Backfill:
                     self._count("drive_addresses", cur.rowcount)
             self.conn.commit()
 
-        with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE charging_processes cp SET position_id = (
-                    SELECT p.id FROM positions p
-                    WHERE p.car_id = cp.car_id
-                    ORDER BY abs(extract(epoch FROM p.date) - extract(epoch FROM cp.start_date))
-                    LIMIT 1
-                )
-                WHERE cp.car_id = %s AND cp.position_id IS NULL
-                """,
-                (self.car_id,),
-            )
-            self._count("charge_positions_linked", cur.rowcount)
-        self.conn.commit()
-
         for charge_id, start, end in self._charges():
             with self.conn.cursor() as cur:
                 cur.execute(
@@ -690,33 +678,29 @@ class Backfill:
                     (charge_id,),
                 )
                 address_id, position_id = cur.fetchone()
-            if address_id:
+            positions = session_positions(self.conn,self.car_id,start,end,charge_id=charge_id)
+            if positions is None or (position_id is not None and position_id not in positions):
+                # A previous or manual link without matching evidence is a dry-run concern, not ours to overwrite.
                 continue
-            positions = self._position_ids(start, end or start)
-            if positions is None:
-                continue
-            address_id = self._address_for_position(positions[0] if not position_id else position_id)
+            position_id = position_id if position_id is not None else positions[0]
             if address_id is None:
-                continue
+                address_id = self._address_for_position(position_id)
             with self.conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE charging_processes SET address_id = COALESCE(address_id, %s),
-                                                  position_id = COALESCE(position_id, %s)
-                    WHERE id = %s
-                    """,
-                    (address_id, positions[0], charge_id),
-                )
-                self._count("charge_addresses", cur.rowcount)
+                cur.execute("""
+                    UPDATE charging_processes SET address_id = COALESCE(address_id,%s),
+                        position_id=COALESCE(position_id,%s)
+                    WHERE id=%s AND car_id=%s AND (position_id IS NULL OR (address_id IS NULL AND %s::integer IS NOT NULL))
+                """,(address_id,position_id,charge_id,self.car_id,address_id))
+                self._count("charge_positions_linked",cur.rowcount)
         self.conn.commit()
 
     def _address_for_position(self, position_id: int) -> int | None:
         with self.conn.cursor() as cur:
             cur.execute(
-                "SELECT latitude, longitude FROM positions WHERE id = %s", (position_id,)
+                "SELECT latitude, longitude FROM positions WHERE id = %s AND car_id=%s", (position_id,self.car_id)
             )
             row = cur.fetchone()
-            if not row:
+            if not row or None in row:
                 return None
             latitude, longitude = float(row[0]), float(row[1])
         cached = self._cached_address(latitude, longitude)
@@ -730,10 +714,9 @@ class Backfill:
         return self._insert_address(payload, latitude, longitude)
 
     def _cached_address(self, latitude: float, longitude: float) -> int | None:
-        for address_id, address_lat, address_lon in self._addresses:
-            if abs(address_lat - latitude) < 0.0005 and abs(address_lon - longitude) < 0.0005:
-                return address_id
-        return None
+        candidates = [aid for aid,lat,lon in self._addresses
+                      if abs(lat-latitude)<0.0005 and abs(lon-longitude)<0.0005]
+        return candidates[0] if len(candidates)==1 else None
 
     def _reverse_geocode(self, latitude: float, longitude: float) -> dict[str, Any] | None:
         delay = 1.1 - (time.monotonic() - self._last_geocode)
@@ -843,6 +826,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--vin", default=os.environ.get("XPENG_VIN", ""))
     parser.add_argument("--usable-kwh", default=os.environ.get("XPENG_USABLE_BATTERY_KWH", "87.5"))
     parser.add_argument("--exports-dir", default=os.environ.get("HISTORY_EXPORT_DIR", ""))
+    parser.add_argument("--geocode", action="store_true", help="explicitly permit external address lookup")
     parser.add_argument("--no-geocode", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(
@@ -856,7 +840,7 @@ def main(argv: list[str] | None = None) -> int:
         args.database_url,
         args.vin,
         float(args.usable_kwh),
-        geocode=not args.no_geocode,
+        geocode=args.geocode and not args.no_geocode,
     )
     from export_inbox import committed_files
     paths = args.zips or [str(p) for p in committed_files(Path(args.exports_dir))]

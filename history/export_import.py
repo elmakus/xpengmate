@@ -34,6 +34,8 @@ from decimal import Decimal
 
 import psycopg
 
+from location_evidence import session_positions
+
 import export_enrich
 from export_parser import Charge, ExportData, MergedExport, Drive, parse_for_import, validate_destinations
 from import_history import Store, naive_utc
@@ -41,7 +43,6 @@ from import_history import Store, naive_utc
 _LOGGER = logging.getLogger("xpengmate.export_import")
 
 from export_parser import MAX_STEP_SECONDS, DRIVE_SPEED_FLOOR_KMH, CHARGE_POWER_FLOOR_KW
-POSITION_LINK_TOLERANCE_HOURS = 6
 MIN_STATE_SECONDS = 60
 
 
@@ -365,31 +366,11 @@ class Importer:
         for event in charges:
             self._reconcile(event, samples, drive=False)
 
-    def _nearest_position(self, start_epoch: int) -> int | None:
-        with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id FROM positions
-                WHERE car_id = %s
-                  AND date BETWEEN to_timestamp(%s) - interval '%s hours'
-                               AND to_timestamp(%s) + interval '%s hours'
-                ORDER BY abs(extract(epoch FROM date) - %s)
-                LIMIT 1
-                """,
-                (
-                    self.store.car_id,
-                    start_epoch,
-                    POSITION_LINK_TOLERANCE_HOURS,
-                    start_epoch,
-                    POSITION_LINK_TOLERANCE_HOURS,
-                    start_epoch,
-                ),
-            )
-            row = cur.fetchone()
-            return int(row[0]) if row else None
-
     def _insert_charge(self, charge: Charge) -> None:
-        position_id = self._nearest_position(charge.start)
+        bounds = tuple(dt.datetime.fromtimestamp(t, dt.timezone.utc).replace(tzinfo=None)
+                       for t in (charge.start,charge.end))
+        fixes = session_positions(self.conn,self.store.car_id,*bounds)
+        position_id = fixes[0] if fixes else None
         with self.conn.cursor() as cur:
             cur.execute(
                 """
