@@ -32,7 +32,7 @@ from typing import Any
 
 import psycopg
 from export_inbox import (MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, NameConflict, batches,
-                          claim_batch, clean_stages, committed_files, mark_done, owned_files,
+                          claim_batch, clean_stages, committed_files, mark_done, verified_files,
                           publish, stage_batch, validate_zip)
 
 try:
@@ -427,7 +427,11 @@ class HistoryService:
                 with claim_batch(batch) as claimed:
                     if not claimed:
                         continue
-                    paths = [str(p) for p in owned_files(batch)]
+                    try:
+                        paths = await asyncio.to_thread(lambda: [str(p) for p in verified_files(batch)])
+                    except (OSError,ValueError,KeyError,TypeError):
+                        write_json(EXPORT_LAST_RUN,{"started_at":_now(),"ok":False,"error":"published batch contents changed"})
+                        continue
                     if not paths or await self._run_export_import(paths):
                         mark_done(batch)
 

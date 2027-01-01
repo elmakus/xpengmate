@@ -75,6 +75,20 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([p.read_bytes() for p in server.committed_files(self.root)],[paths[0].read_bytes()])
         self.assertEqual(len(self.jobs),1)
 
+    async def test_changed_published_bytes_remain_pending_and_do_not_block_next_batch(self):
+        with patch.object(self.service,"_schedule_exports"):
+            await self.send([("one.zip",archive("a"))])
+        path=list(server.committed_files(self.root))[0]
+        original=path.read_bytes()
+        with patch.object(server,"EXPORT_LAST_RUN",str(self.root/"result.json")):
+            path.write_bytes(archive("b"))
+            self.assertEqual(path.stat().st_size,len(original))
+            await self.send([("second.zip",archive("c"))])
+            self.assertFalse((path.parent/".done").exists())
+            self.assertEqual([Path(job[0]).name for job in self.jobs],["second.zip"])
+            path.write_bytes(original);await self.service._drain_exports()
+            self.assertTrue((path.parent/".done").exists())
+
     async def test_duplicate_multipart_name_rejects_without_publishing(self):
         self.assertEqual(await self.send([("first.zip",archive()),("first.zip",archive("other"))]),400)
         self.assertEqual(list(server.committed_files(self.root)),[])
