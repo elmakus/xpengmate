@@ -21,3 +21,17 @@ class SourceClockTests(unittest.TestCase):
         self.assertEqual((parsed["est_lat"],parsed["est_lng"]),("",""))
         self.assertNotEqual(parsed["speed"],"")
         self.assertEqual(stream_without_location("100,40,12,33,3",["speed","est_lat","est_lng","power"]),"100,40,,,3")
+
+class OptionalFieldTests(unittest.IsolatedAsyncioTestCase):
+    async def test_optional_bad_charger_reading_does_not_restore_an_unconfirmed_fix(self):
+        import json
+        from xpeng_engine.proxy import ProviderProxy
+        proxy=ProviderProxy(upstream_url="http://example.invalid",upstream_token="",local_token="",port=0)
+        for invalid in ("NaN","Infinity", "-Infinity"):
+            source={"response":{"drive_state":{"latitude":12,"longitude":33,"speed":19},
+                                "charge_state":{"charger_voltage":invalid,"battery_level":71}}}
+            result=json.loads(await proxy._enrich_vehicle_data(json.dumps(source).encode()))["response"]
+            self.assertIsNone(result["drive_state"]["latitude"])
+            self.assertEqual(result["drive_state"]["speed"],19)
+            self.assertNotIn("charger_voltage",result["charge_state"])
+            self.assertEqual(result["charge_state"]["battery_level"],71)
