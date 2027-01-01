@@ -190,11 +190,39 @@ class CliModeTests(unittest.TestCase):
     def test_enrich_only_uses_no_provider_credentials(self):
         import import_history
         from evconduit import EvconduitError
-        args=["--database-url","fixture","--vin","test-car","--export-zip","fixture.zip"]
-        with patch.dict(os.environ,{},clear=True),patch.object(import_history,"Store"),patch("import_history.export_enrich.resolve_zip",return_value="fixture.zip"),patch("import_history.export_enrich.enrich") as enrich:
-            self.assertEqual(import_history.main(args+["--enrich-only"]),0)
-            enrich.assert_called_once()
-            with self.assertRaises(EvconduitError):import_history.main(args)
+        import tempfile
+        from pathlib import Path
+        from zipfile import ZipFile
+        with tempfile.TemporaryDirectory() as tmp:
+            original=Path(tmp)/"example.zip"
+            def write(vin):
+                with ZipFile(original,"w") as z:
+                    for dataset in ("driving_operation_di","driving_power_energy_di","driving_status_di"):
+                        z.writestr(dataset+".csv","timer,vin\n100,"+vin+"\n")
+            write("TEST-CAR")
+            checked=[]
+            def validate(conn,paths,vin):
+                from export_parser import validate_identity
+                validate_identity(paths[0],vin,[vin]);checked.append(paths[0])
+                write("OTHER-CAR")
+            def consume(store,path):
+                from export_parser import validate_identity
+                validate_identity(path,"TEST-CAR",["TEST-CAR"])
+                self.assertNotEqual(Path(path),original)
+                self.assertEqual(path,checked[0])
+            args=["--database-url","fixture","--vin","test-car","--export-zip",str(original)]
+            from contextlib import ExitStack
+            with ExitStack() as stack:
+                stack.enter_context(patch.dict(os.environ,{},clear=True))
+                stack.enter_context(patch.object(import_history,"Store"))
+                if hasattr(import_history,"writer"):
+                    stack.enter_context(patch.object(import_history,"writer"))
+                stack.enter_context(patch.object(import_history,"validate_destinations",side_effect=validate))
+                enrich=stack.enter_context(patch("import_history.export_enrich.enrich",side_effect=consume))
+                self.assertEqual(import_history.main(args+["--enrich-only"]),0)
+                enrich.assert_called_once()
+                self.assertFalse(Path(checked[0]).exists())
+                with self.assertRaises(EvconduitError):import_history.main(args[:4])
 
     def test_case_insensitive_provider_filter_cannot_match_another_vehicle(self):
         from evconduit import Evconduit

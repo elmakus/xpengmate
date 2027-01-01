@@ -39,6 +39,7 @@ import psycopg
 
 from export_parser import validate_destinations
 import export_enrich
+from frozen_zip import optional_copy
 from evconduit import Evconduit
 
 _LOGGER = logging.getLogger("xpengmate.history")
@@ -939,10 +940,14 @@ def run(args: argparse.Namespace) -> int:
         print("XPENG_VIN is required", file=sys.stderr)
         return 2
 
+    with optional_copy(export_enrich.resolve_zip(export_zip) if export_zip else None) as frozen:
+        return _run_source(args,dsn,vin,supabase_url,service_key,frozen)
+
+
+def _run_source(args,dsn,vin,supabase_url,service_key,export_zip) -> int:
     store = Store(dsn, vin, float(args.usable_kwh))
     try:
         if export_zip:
-            export_zip = export_enrich.resolve_zip(export_zip)
             validate_destinations(store.conn, [export_zip], vin)
         if args.enrich_only:
             if not export_zip:
