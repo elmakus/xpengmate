@@ -36,6 +36,31 @@ defmodule TeslaMate.Log.GpsEvidenceTest do
     assert is_nil(cp.address_id) and is_nil(cp.geofence_id)
   end
 
+  test "missing edge odometers retain measured movement and full frame duration" do
+    {:ok, car} = Log.create_car(%{eid: 44, vid: 44, vin: "SYNTH-METER", model: "XPeng"})
+    {:ok, drive} = Log.start_drive(car)
+    t = ~U[2026-01-01 00:00:00.000000Z]
+
+    for {seconds, meter} <- [{0, nil}, {30, 100}, {60, 100.5}, {90, 101}, {120, nil}] do
+      {:ok, _} =
+        Log.insert_position(drive, %{
+          date: DateTime.add(t, seconds),
+          speed: 30,
+          odometer: meter,
+          ideal_battery_range_km: 200
+        })
+    end
+
+    assert {:ok, _} = Log.close_drive(drive, lookup_address: false)
+    found = Repo.get!(Drive, drive.id)
+
+    assert {found.start_km, found.end_km, found.distance, found.duration_min} ==
+             {100.0, 101.0, 1.0, 2}
+
+    assert found.start_date == t and found.end_date == DateTime.add(t, 120)
+    assert is_nil(found.start_position_id) and is_nil(found.end_position_id)
+  end
+
   test "same or older source fix cannot create another point; measurements remain" do
     {:ok, car} = Log.create_car(%{eid: 43, vid: 43, vin: "TEST-ONLY-2", model: "XPeng"})
     {:ok, drive} = Log.start_drive(car)

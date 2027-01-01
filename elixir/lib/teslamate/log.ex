@@ -335,9 +335,11 @@ defmodule TeslaMate.Log do
           power_min: min(p.power) |> over(:w),
           start_date: first_value(p.date) |> over(:w),
           end_date: last_value(p.date) |> over(:w),
-          start_km: first_value(p.odometer) |> over(:w),
-          end_km: last_value(p.odometer) |> over(:w),
-          distance: (last_value(p.odometer) |> over(:w)) - (first_value(p.odometer) |> over(:w)),
+          start_km: first_value(p.odometer) |> over(:first_meter),
+          end_km: first_value(p.odometer) |> over(:last_meter),
+          distance:
+            (first_value(p.odometer) |> over(:last_meter)) -
+              (first_value(p.odometer) |> over(:first_meter)),
           duration_min:
             fragment(
               "round(extract(epoch from (? - ?)) / 60)::integer",
@@ -351,9 +353,13 @@ defmodule TeslaMate.Log do
           ascent: 0,
           descent: 0
         },
+        # Measure only between actually reported odometers on this drive. All
+        # frames still count toward its elapsed time; never extrapolate distance.
         windows: [
+          first_meter: [order_by: [asc: is_nil(p.odometer), asc: p.date, asc: p.id]],
+          last_meter: [order_by: [asc: is_nil(p.odometer), desc: p.date, desc: p.id]],
           w: [
-            order_by: p.date,
+            order_by: [asc: p.date, asc: p.id],
             frame: fragment("RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING")
           ]
         ],
