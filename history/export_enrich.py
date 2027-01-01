@@ -95,11 +95,11 @@ def _nearest(db, timestamp, low, high, vin):
     return tuple(best)
 
 
-def enrich(store: Any, paths: str | list[str]) -> int:
+def enrich(store: Any, paths: str | list[str], *, verified_vin=None) -> int:
     """Only fill missing position fields; a sparse route cannot repair a drive summary."""
     files = [resolve_zip(paths)] if isinstance(paths, str) else paths
     matched = 0
-    with _stage(files) as db:
+    with _stage(files, verified_vin=verified_vin) as db:
         first, last = db.execute("SELECT min(t),max(t) FROM samples").fetchone()
         if first is None:
             return 0

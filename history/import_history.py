@@ -953,7 +953,7 @@ def _run_source(args,dsn,vin,supabase_url,service_key,export_zip) -> int:
             if not export_zip:
                 raise ValueError("--enrich-only requires a ZIP file")
             store.prepare()
-            export_enrich.enrich(store, export_zip)
+            export_enrich.enrich(store, export_zip, verified_vin=vin)
             return 0
         api = Evconduit(supabase_url, service_key)
         trips = validated_rows(api.trips(vin), vin, "trips")
@@ -963,7 +963,7 @@ def _run_source(args,dsn,vin,supabase_url,service_key,export_zip) -> int:
         apply_snapshot(store, "supabase", trips, sessions, positions, tyres,
                        derive_states(trips, sessions, positions))
         if export_zip:
-            export_enrich.enrich(store, export_zip)
+            export_enrich.enrich(store, export_zip, verified_vin=vin)
         _LOGGER.info("History import complete")
     finally:
         store.close()

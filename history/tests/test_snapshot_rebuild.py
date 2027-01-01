@@ -205,7 +205,8 @@ class CliModeTests(unittest.TestCase):
                 from export_parser import validate_identity
                 validate_identity(paths[0],vin,[vin]);checked.append(paths[0])
                 write("OTHER-CAR")
-            def consume(store,path):
+            def consume(store,path,*,verified_vin=None):
+                self.assertEqual(verified_vin,"TEST-CAR")
                 from export_parser import validate_identity
                 validate_identity(path,"TEST-CAR",["TEST-CAR"])
                 self.assertNotEqual(Path(path),original)

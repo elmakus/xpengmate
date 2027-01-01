@@ -237,7 +237,7 @@ def _seconds(tick: int) -> int | float:
 
 
 @contextmanager
-def _stage(paths: list[str]):
+def _stage(paths: list[str], verified_vin=None):
     """Private on-disk B-tree; no in-memory all-record sort or unzip to disk."""
     with tempfile.TemporaryDirectory(prefix="xpeng-export-") as tmp:
         with closing(sqlite3.connect(Path(tmp) / "samples.db")) as db:
@@ -261,7 +261,7 @@ def _stage(paths: list[str]):
                                     raw, encoding="utf-8-sig", newline=""))
                                 def observations():
                                     for row in reader:
-                                        values = {"vin": (row.get("vin") or "").strip().upper()}
+                                        values = {"vin": verified_vin or (row.get("vin") or "").strip().upper()}
                                         for key, col in fields.items():
                                             aliases = ENERGY_ALIASES.get(key, (col,))
                                             raw_value = next((row[x] for x in aliases if row.get(x)), None)
