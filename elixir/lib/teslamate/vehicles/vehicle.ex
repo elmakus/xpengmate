@@ -282,9 +282,11 @@ defmodule TeslaMate.Vehicles.Vehicle do
       clock: Keyword.get(opts, :deps_clock, __MODULE__.Clock.default())
     }
 
+    import_run_id = Keyword.get(opts, :import_run_id)
+
     last_state_change =
-      with %Log.State{start_date: date} <- call(deps.log, :get_current_state, [car]) do
-        date
+      if is_nil(import_run_id) do
+        with %Log.State{start_date: date} <- call(deps.log, :get_current_state, [car]), do: date
       end
 
     data = %Data{
@@ -294,7 +296,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       state_row_started: last_state_change,
       deps: deps,
       import?: Keyword.get(opts, :import?, false),
-      import_run_id: Keyword.get(opts, :import_run_id),
+      import_run_id: import_run_id,
       store_position_interval: Keyword.get(opts, :store_position_interval, :timer.minutes(5))
     }
 
@@ -1108,7 +1110,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
     Logger.info("Start / :asleep", car_id: data.car.id)
 
     {:ok, %Log.State{start_date: last_state_change}} =
-      call(data.deps.log, :start_state, [data.car, :asleep, date_opts(vehicle, data)])
+      start_state(data, data.car, :asleep, vehicle)
 
     data = stop_stream(data)
 
@@ -1126,7 +1128,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
     Logger.info("Start / :offline", car_id: data.car.id)
 
     {:ok, %Log.State{start_date: last_state_change}} =
-      call(data.deps.log, :start_state, [data.car, :offline, date_opts(vehicle, data)])
+      start_state(data, data.car, :offline, vehicle)
 
     data = stop_stream(data)
 
@@ -1153,12 +1155,17 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
     {:ok, {car, last_state_change}} =
       Repo.transaction(fn ->
-        {:ok, car} = call(data.deps.log, :update_car, [data.car, attrs, opts])
-
-        synchronize_updates(vehicle, data)
+        car =
+          if is_integer(data.import_run_id) do
+            data.car
+          else
+            {:ok, car} = call(data.deps.log, :update_car, [data.car, attrs, opts])
+            synchronize_updates(vehicle, data)
+            car
+          end
 
         {:ok, %Log.State{start_date: last_state_change}} =
-          call(data.deps.log, :start_state, [car, :online, date_opts(vehicle, data)])
+          start_state(data, car, :online, vehicle)
 
         {:ok, _pos} =
           call(data.deps.log, :insert_position, [car, create_position(vehicle, data)])
@@ -1695,6 +1702,15 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
   # The summary starts from the values restored from the history; the
   # display name is the one of the vehicle response at hand.
+  defp restore(%Vehicle{} = vehicle, %Data{import_run_id: run_id} = data)
+       when is_integer(run_id) do
+    %Data{
+      data
+      | last_response: vehicle,
+        shown: ReadModel.observe_response(ReadModel.new(), vehicle)
+    }
+  end
+
   defp restore(%Vehicle{} = vehicle, %Data{} = data) do
     last_response = restore_last_known_values(vehicle, data)
 
@@ -2198,6 +2214,19 @@ defmodule TeslaMate.Vehicles.Vehicle do
     end
   end
 
+  defp start_state(%Data{import_run_id: run_id} = data, car, state, vehicle)
+       when is_integer(run_id) do
+    TeslaMate.Import.StateTimeline.observe(
+      run_id,
+      car,
+      state,
+      Keyword.get(date_opts(vehicle, data), :date)
+    )
+  end
+
+  defp start_state(data, car, state, vehicle),
+    do: call(data.deps.log, :start_state, [car, state, date_opts(vehicle, data)])
+
   defp open_drive(data, date) do
     open_session(data, Log.Drive, fn -> call(data.deps.log, :start_drive, [data.car, date]) end)
   end
@@ -2510,6 +2539,12 @@ defmodule TeslaMate.Vehicles.Vehicle do
   # crash the process (#5684). The comparison uses exactly the value the
   # constraint compares: state_row_started, set only where start_state or
   # get_current_state returns a row.
+  defp date_opts(%Vehicle{drive_state: %Drive{timestamp: ts}}, %Data{import_run_id: run_id})
+       when is_integer(run_id) and is_integer(ts), do: [date: parse_timestamp(ts)]
+
+  defp date_opts(%Vehicle{}, %Data{import_run_id: run_id}) when is_integer(run_id),
+    do: [date: nil]
+
   defp date_opts(
          %Vehicle{drive_state: %Drive{timestamp: ts}},
          %Data{state_row_started: %DateTime{} = started, deps: deps, car: car}

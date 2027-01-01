@@ -9,7 +9,7 @@ defmodule TeslaMate.Import.SessionOwner do
   # Only the CSV recorder calls these functions. The session row is created
   # *inside* the claim transaction, not adopted by matching a car or date.
   def open(run_id, car_id, schema, create) when schema in [Drive, ChargingProcess] do
-    transact(run_id, car_id, fn run ->
+    with_run(run_id, car_id, fn run ->
       slot = slot(schema)
       unless is_nil(Map.fetch!(run, slot)), do: Repo.rollback(:session_already_owned)
 
@@ -29,7 +29,7 @@ defmodule TeslaMate.Import.SessionOwner do
 
   # A second checkout (or a stale callback) may not finish another run's row.
   def close(run_id, car_id, %schema{id: id}, finish) when schema in [Drive, ChargingProcess] do
-    transact(run_id, car_id, fn run ->
+    with_run(run_id, car_id, fn run ->
       slot = slot(schema)
       unless Map.fetch!(run, slot) == id and is_integer(id), do: Repo.rollback(:not_owned)
 
@@ -87,7 +87,7 @@ defmodule TeslaMate.Import.SessionOwner do
     end
   end
 
-  defp transact(run_id, car_id, fun) do
+  def with_run(run_id, car_id, fun) do
     Repo.transaction(fn ->
       run =
         Repo.one(

@@ -68,6 +68,36 @@ defmodule TeslaMate.Log do
   def get_car_by([{_key, nil}]), do: nil
   def get_car_by([{_key, _val}] = opts), do: Repo.get_by(Car, opts)
 
+  # Historical CSV identity must never rebind an existing native car.
+  def car_for_csv(%{vin: vin, vid: vid, eid: eid} = attrs)
+      when is_binary(vin) and byte_size(vin) > 0 and is_integer(vid) and is_integer(eid) do
+    Repo.transaction(fn ->
+      matches =
+        Repo.all(
+          from c in Car,
+            where: c.vin == ^vin or c.vid == ^vid or c.eid == ^eid,
+            order_by: c.id,
+            lock: "FOR UPDATE"
+        )
+
+      case matches do
+        [%Car{vin: ^vin, vid: ^vid, eid: ^eid} = car] ->
+          car
+
+        [] ->
+          case create_car(attrs) do
+            {:ok, car} -> car
+            {:error, reason} -> Repo.rollback(reason)
+          end
+
+        _ ->
+          Repo.rollback(:vehicle_conflict)
+      end
+    end)
+  end
+
+  def car_for_csv(_), do: {:error, :vehicle_data_incomplete}
+
   def create_car(attrs) do
     %Car{settings: %CarSettings{}}
     |> Car.changeset(attrs)

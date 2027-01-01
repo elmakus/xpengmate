@@ -107,6 +107,19 @@ defmodule TeslaMate.Import.Checkpoint do
     :ok
   end
 
+  def original_date_limit(run_id, car_id) do
+    TeslaMate.Import.SessionOwner.with_run(run_id, car_id, fn run ->
+      if run.date_limit_captured do
+        run.date_limit
+      else
+        state = TeslaMate.Log.get_earliest_state(%TeslaMate.Log.Car{id: car_id})
+        date = state && state.start_date
+        :ok = capture_date_limit(run_id, date)
+        date
+      end
+    end)
+  end
+
   def capture_date_limit(run_id, date_limit) do
     now = DateTime.utc_now()
 

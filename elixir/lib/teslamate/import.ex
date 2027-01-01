@@ -5,8 +5,8 @@ defmodule TeslaMate.Import do
 
   alias TeslaMate.Settings.CarSettings
   alias TeslaMate.Vehicles.Vehicle
-  alias TeslaMate.{Vehicles, Repair, Log}
-  alias TeslaMate.Log.{Car, State}
+  alias TeslaMate.{Repair, Log}
+  alias TeslaMate.Log.Car
 
   alias __MODULE__.{
     Status,
@@ -274,14 +274,12 @@ defmodule TeslaMate.Import do
      {:next_event, :internal, :broadcast}}
   end
 
-  def handle_event(:info, :done, :running, %Data{car: car, pids: %{api: api, veh: veh}} = data) do
+  def handle_event(:info, :done, :running, %Data{pids: %{api: api, veh: veh}} = data) do
     Logger.info("Import complete!")
 
     true = Process.exit(veh, :kill)
     true = Process.exit(api, :normal)
 
-    :ok = Log.complete_current_state(car)
-    :ok = Log.create_current_state(car)
     :ok = Repair.trigger_run()
     :ok = Checkpoint.complete_run(data.run_id)
 
@@ -461,12 +459,7 @@ defmodule TeslaMate.Import do
   end
 
   defp original_date_limit(%Data{run_id: run_id} = data, %Car{} = car) do
-    date_limit =
-      with %State{start_date: date} <- Log.get_earliest_state(car) do
-        date
-      end
-
-    :ok = Checkpoint.capture_date_limit(run_id, date_limit)
+    {:ok, date_limit} = Checkpoint.original_date_limit(run_id, car.id)
 
     {date_limit,
      %Data{data | date_limit: date_limit, date_limit_captured: true, run_car_id: car.id}}
@@ -478,8 +471,6 @@ defmodule TeslaMate.Import do
     data =
       with car_id when is_integer(car_id) <- car_id do
         car = car_id |> Log.get_car!() |> import_car()
-        :ok = Log.complete_current_state(car)
-        :ok = Log.create_current_state(car)
         %Data{data | car: car}
       else
         _ -> data
@@ -502,8 +493,6 @@ defmodule TeslaMate.Import do
   end
 
   defp start_import(%Data{} = data, %Car{} = car, streams) do
-    :ok = Log.complete_current_state(car)
-
     {date_limit, data} = original_date_limit(data, car)
 
     api_name = :"api_#{car.name}"
@@ -695,9 +684,15 @@ defmodule TeslaMate.Import do
         create_car(rest, run_id, report)
 
       {:vehicle, vehicle} ->
-        car = Vehicles.create_or_update!(vehicle)
-
-        {:ok, import_car(car)}
+        case Log.car_for_csv(%{
+               vin: vehicle.vin,
+               vid: vehicle.vehicle_id,
+               eid: vehicle.id,
+               name: vehicle.display_name
+             }) do
+          {:ok, car} -> {:ok, import_car(car)}
+          {:error, reason} -> {:error, reason, report}
+        end
     end
   end
 end
