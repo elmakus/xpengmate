@@ -61,6 +61,32 @@ end
 defmodule TeslaMate.XpengMate.ExportFormTransportTest do
   use TeslaMateWeb.ConnCase
 
+  test "export results describe verified receipts and never invent missing row counters" do
+    component = &TeslaMateWeb.XpengMateLive.Index.export_summary/1
+
+    states =
+      ~w(committed committed committed committed committed duplicate pending_correction held)
+
+    receipt = %{"files" => Enum.map(states, &%{"state" => &1}), "groups_committed" => 3}
+
+    current = render_component(component, summary: receipt)
+    assert current =~ "New files imported: 5"
+    assert current =~ "Duplicate uploads skipped: 1"
+    assert current =~ "Files not confirmed: 2"
+    assert current =~ "Import groups committed: 3"
+    refute current =~ "Drives added"
+    refute current =~ "No new rows"
+
+    legacy = render_component(component, summary: %{"files_imported" => 2, "added_drives" => 0})
+    assert legacy =~ "New files imported: 2"
+    assert legacy =~ "Drives added: 0"
+    refute legacy =~ "Charges added"
+    refute legacy =~ "No new rows"
+
+    unknown = render_component(component, summary: %{"ok" => false, "retry" => true})
+    refute unknown =~ "export-result-summary"
+  end
+
   defmodule HistorySink do
     import Plug.Conn
     def init(state), do: state

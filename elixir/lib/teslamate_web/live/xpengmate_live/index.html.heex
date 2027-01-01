@@ -607,45 +607,7 @@
                     else: gettext("Last import failed")}
                   <span class="is-size-7 has-text-grey">{run["finished_at"]}</span>
                 </p>
-                <%= if summary != %{} do %>
-                  <div class="content is-small">
-                    <ul>
-                      <li>
-                        {gettext("New files imported: %{n}", n: summary["files_imported"] || 0)}
-                      </li>
-                      <li>
-                        {gettext("Duplicate uploads skipped: %{n}", n: summary["duplicates"] || 0)}
-                      </li>
-                      <li>
-                        {gettext(
-                          "Drives: %{added} added, %{merged} extended, %{skipped} already covered",
-                          added: summary["added_drives"] || 0,
-                          merged: summary["merged_drives"] || 0,
-                          skipped: summary["skipped_drives"] || 0
-                        )}
-                      </li>
-                      <li>
-                        {gettext("Charges: %{added} added, %{skipped} already covered",
-                          added: summary["added_charges"] || 0,
-                          skipped: summary["skipped_charges"] || 0
-                        )}
-                      </li>
-                      <li>{gettext("States added: %{n}", n: summary["added_states"] || 0)}</li>
-                      <li>
-                        {gettext("Positions enriched: %{n}",
-                          n: summary["enriched_positions"] || 0
-                        )}
-                      </li>
-                    </ul>
-                    <%= if (summary["added_drives"] || 0) + (summary["added_charges"] || 0) + (summary["added_states"] || 0) == 0 do %>
-                      <p class="has-text-grey">
-                        {gettext(
-                          "No new rows were needed: everything in these files is already in the database."
-                        )}
-                      </p>
-                    <% end %>
-                  </div>
-                <% end %>
+                <.export_summary summary={summary} />
                 <%= if run["log_tail"] do %>
                   <details>
                     <summary>{gettext("Import log")}</summary>

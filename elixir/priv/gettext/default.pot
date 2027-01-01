@@ -179,7 +179,7 @@ msgstr ""
 #: lib/teslamate_web/live/charge_live/cost.html.heex:183
 #: lib/teslamate_web/live/geofence_live/form.html.heex:147
 #: lib/teslamate_web/live/setups_live/form.html.heex:153
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:872
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:834
 #, elixir-autogen, elixir-format
 msgid "Save"
 msgstr ""
@@ -1022,14 +1022,9 @@ msgstr ""
 msgid "Charge samples"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:718
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:680
 #, elixir-autogen, elixir-format
 msgid "Charges"
-msgstr ""
-
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:628
-#, elixir-autogen, elixir-format
-msgid "Charges: %{added} added, %{skipped} already covered"
 msgstr ""
 
 #: lib/teslamate_web/live/xpengmate_live/index.html.heex:373
@@ -1075,7 +1070,7 @@ msgstr ""
 #: lib/teslamate_web/live/setups_live/index.html.heex:57
 #: lib/teslamate_web/live/setups_live/index.html.heex:187
 #: lib/teslamate_web/live/xpengmate_live/index.html.heex:372
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:717
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:679
 #, elixir-autogen, elixir-format
 msgid "Drives"
 msgstr ""
@@ -1085,12 +1080,8 @@ msgstr ""
 msgid "Drives are attributed by their local calendar day in %{timezone}."
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:620
-#, elixir-autogen, elixir-format
-msgid "Drives: %{added} added, %{merged} extended, %{skipped} already covered"
-msgstr ""
-
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:617
+#: lib/teslamate_web/live/xpengmate_live/index.ex:525
+#: lib/teslamate_web/live/xpengmate_live/index.ex:537
 #, elixir-autogen, elixir-format
 msgid "Duplicate uploads skipped: %{n}"
 msgstr ""
@@ -1136,12 +1127,12 @@ msgstr ""
 msgid "Export zip directory"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:674
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:636
 #, elixir-autogen, elixir-format
 msgid "Export zips"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:714
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:676
 #, elixir-autogen, elixir-format
 msgid "File"
 msgstr ""
@@ -1182,7 +1173,7 @@ msgstr ""
 msgid "Home Assistant URL (e.g. http://homeassistant.local:8123)"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.ex:509
+#: lib/teslamate_web/live/xpengmate_live/index.ex:558
 #, elixir-autogen, elixir-format
 msgid "Home Assistant entities (fallback)"
 msgstr ""
@@ -1197,7 +1188,7 @@ msgstr ""
 msgid "Home Assistant long-lived token"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.ex:508
+#: lib/teslamate_web/live/xpengmate_live/index.ex:557
 #, elixir-autogen, elixir-format
 msgid "Home Assistant provider (xpengtoolkit 0.6.16+)"
 msgstr ""
@@ -1212,17 +1203,17 @@ msgstr ""
 msgid "How should history be pulled?"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:651
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:613
 #, elixir-autogen, elixir-format
 msgid "Import log"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:719
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:681
 #, elixir-autogen, elixir-format
 msgid "Imported"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:707
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:669
 #, elixir-autogen, elixir-format
 msgid "Imported export files"
 msgstr ""
@@ -1304,7 +1295,8 @@ msgstr ""
 msgid "Michelin Pilot Sport 4 255/45R20"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:614
+#: lib/teslamate_web/live/xpengmate_live/index.ex:524
+#: lib/teslamate_web/live/xpengmate_live/index.ex:536
 #, elixir-autogen, elixir-format
 msgid "New files imported: %{n}"
 msgstr ""
@@ -1336,17 +1328,12 @@ msgstr ""
 msgid "No cars yet. Add a car first, then record its setups."
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:642
-#, elixir-autogen, elixir-format
-msgid "No new rows were needed: everything in these files is already in the database."
-msgstr ""
-
 #: lib/teslamate_web/live/setups_live/index.html.heex:37
 #, elixir-autogen, elixir-format
 msgid "No setups recorded yet. Add one to compare consumption between tyres, towing, a roof rack or a load."
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:709
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:671
 #, elixir-autogen, elixir-format
 msgid "None yet."
 msgstr ""
@@ -1388,7 +1375,7 @@ msgstr ""
 msgid "Positions"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:635
+#: lib/teslamate_web/live/xpengmate_live/index.ex:544
 #, elixir-autogen, elixir-format
 msgid "Positions enriched: %{n}"
 msgstr ""
@@ -1434,7 +1421,7 @@ msgstr ""
 msgid "Rows in XPengMate"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:716
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:678
 #, elixir-autogen, elixir-format
 msgid "Samples"
 msgstr ""
@@ -1509,7 +1496,7 @@ msgstr ""
 msgid "States"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:633
+#: lib/teslamate_web/live/xpengmate_live/index.ex:543
 #, elixir-autogen, elixir-format
 msgid "States added: %{n}"
 msgstr ""
@@ -1592,12 +1579,12 @@ msgstr ""
 msgid "Until"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:689
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:651
 #, elixir-autogen, elixir-format
 msgid "Up to 12 files at once; each is stored on the history service and imported once."
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:699
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:661
 #, elixir-autogen, elixir-format
 msgid "Upload & import"
 msgstr ""
@@ -1644,7 +1631,7 @@ msgstr ""
 msgid "Which source should the engine use?"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:715
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:677
 #, elixir-autogen, elixir-format
 msgid "Window"
 msgstr ""
@@ -1654,7 +1641,7 @@ msgstr ""
 msgid "XOS version"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.ex:510
+#: lib/teslamate_web/live/xpengmate_live/index.ex:559
 #, elixir-autogen, elixir-format
 msgid "XPENG cloud (native engine)"
 msgstr ""
@@ -1681,7 +1668,7 @@ msgstr ""
 msgid "failed"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:702
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:664
 #, elixir-autogen, elixir-format
 msgid "import running…"
 msgstr ""
@@ -1749,13 +1736,13 @@ msgstr ""
 msgid "%{used} of %{limit} questions used today"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:744
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:706
 #, elixir-autogen, elixir-format
 msgid "AI assistant (Ask)"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:758
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:804
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:720
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:766
 #, elixir-autogen, elixir-format
 msgid "API key"
 msgstr ""
@@ -1806,7 +1793,7 @@ msgid "Ask questions about your own trips, charging, tyres and battery. An AI mo
 msgstr ""
 
 #: lib/teslamate_web/live/ask_live/index.html.heex:122
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:769
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:731
 #, elixir-autogen, elixir-format
 msgid "Assistant"
 msgstr ""
@@ -1816,7 +1803,7 @@ msgstr ""
 msgid "Assistant settings saved."
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:835
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:797
 #, elixir-autogen, elixir-format
 msgid "Base URL"
 msgstr ""
@@ -1841,7 +1828,7 @@ msgstr ""
 msgid "Daily limit reached"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:866
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:828
 #, elixir-autogen, elixir-format
 msgid "Enable the Ask page"
 msgstr ""
@@ -1851,13 +1838,13 @@ msgstr ""
 msgid "How is my DC fast charging holding up?"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:794
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:756
 #, elixir-autogen, elixir-format
 msgid "Loading assistant status…"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:779
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:825
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:741
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:787
 #, elixir-autogen, elixir-format
 msgid "Model"
 msgstr ""
@@ -1872,7 +1859,7 @@ msgstr ""
 msgid "No API key is configured. Add one on the XpengMate page."
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:884
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:846
 #, elixir-autogen, elixir-format
 msgid "Open Ask"
 msgstr ""
@@ -1887,37 +1874,37 @@ msgstr ""
 msgid "Questions are limited to %{limit} characters."
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:845
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:807
 #, elixir-autogen, elixir-format
 msgid "Questions per day"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:783
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:745
 #, elixir-autogen, elixir-format
 msgid "Questions today"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:882
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:844
 #, elixir-autogen, elixir-format
 msgid "Remove key"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:880
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:842
 #, elixir-autogen, elixir-format
 msgid "Remove the stored API key?"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:817
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:779
 #, elixir-autogen, elixir-format
 msgid "Stored encrypted with the same key as your Tesla tokens and never shown again. A key in the environment overrides this one."
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:874
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:836
 #, elixir-autogen, elixir-format
 msgid "Test connection"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:749
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:711
 #, elixir-autogen, elixir-format
 msgid "The Ask page answers questions about your own data with an AI model. Summaries of your drives, charging, tyres and battery are sent to the provider to produce each answer. The assistant is read-only, and every question is counted against a daily cap because each one costs money."
 msgstr ""
@@ -1948,7 +1935,7 @@ msgstr ""
 msgid "The model can be wrong, so treat an answer as a hint, not as a fact: the assistant is read-only and cannot change your data or the car."
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:893
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:855
 #, elixir-autogen, elixir-format
 msgid "The provider accepted the key."
 msgstr ""
@@ -2021,7 +2008,7 @@ msgstr ""
 msgid "checked:"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:772
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:734
 #, elixir-autogen, elixir-format
 msgid "enabled"
 msgstr ""
@@ -2031,23 +2018,23 @@ msgstr ""
 msgid "from the environment"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:813
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:775
 #, elixir-autogen, elixir-format
 msgid "leave empty to keep the stored key"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:787
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:749
 #, elixir-autogen, elixir-format
 msgid "limit reached"
 msgstr ""
 
 #: lib/teslamate_web/live/xpengmate_live/index.ex:462
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:764
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:726
 #, elixir-autogen, elixir-format
 msgid "not set"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:761
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:723
 #, elixir-autogen, elixir-format
 msgid "set"
 msgstr ""
@@ -2057,7 +2044,7 @@ msgstr ""
 msgid "stored encrypted in the database"
 msgstr ""
 
-#: lib/teslamate_web/live/xpengmate_live/index.html.heex:774
+#: lib/teslamate_web/live/xpengmate_live/index.html.heex:736
 #, elixir-autogen, elixir-format
 msgid "switched off"
 msgstr ""
@@ -2182,4 +2169,39 @@ msgstr ""
 #: lib/teslamate_web/live/import_live/index.ex:155
 #, elixir-autogen, elixir-format
 msgid "The recorded source %{name} changed or is missing. Restore the original file before retrying."
+msgstr ""
+
+#: lib/teslamate_web/live/xpengmate_live/index.ex:541
+#, elixir-autogen, elixir-format
+msgid "Charges added: %{n}"
+msgstr ""
+
+#: lib/teslamate_web/live/xpengmate_live/index.ex:542
+#, elixir-autogen, elixir-format
+msgid "Charges already covered: %{n}"
+msgstr ""
+
+#: lib/teslamate_web/live/xpengmate_live/index.ex:538
+#, elixir-autogen, elixir-format
+msgid "Drives added: %{n}"
+msgstr ""
+
+#: lib/teslamate_web/live/xpengmate_live/index.ex:540
+#, elixir-autogen, elixir-format
+msgid "Drives already covered: %{n}"
+msgstr ""
+
+#: lib/teslamate_web/live/xpengmate_live/index.ex:539
+#, elixir-autogen, elixir-format
+msgid "Drives extended: %{n}"
+msgstr ""
+
+#: lib/teslamate_web/live/xpengmate_live/index.ex:526
+#, elixir-autogen, elixir-format
+msgid "Files not confirmed: %{n}"
+msgstr ""
+
+#: lib/teslamate_web/live/xpengmate_live/index.ex:528
+#, elixir-autogen, elixir-format
+msgid "Import groups committed: %{n}"
 msgstr ""

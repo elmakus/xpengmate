@@ -501,6 +501,55 @@ defmodule TeslaMateWeb.XpengMateLive.Index do
 
   defp age_text(other), do: to_string(other)
 
+  # Current receipts describe file outcomes, not the number of new DB rows.
+  # Older summaries may contain row counters; render only values they recorded.
+  def export_summary(assigns) do
+    assigns = assign(assigns, :lines, export_lines(assigns.summary))
+
+    ~H"""
+    <div :if={@lines != []} id="export-result-summary" class="content is-small">
+      <ul>
+        <li :for={line <- @lines}>{line}</li>
+      </ul>
+    </div>
+    """
+  end
+
+  defp export_lines(%{"files" => files} = receipt) when is_list(files) do
+    confirmed = Enum.count(files, &match?(%{"state" => "committed"}, &1))
+    duplicates = Enum.count(files, &match?(%{"state" => "duplicate"}, &1))
+    other = length(files) - confirmed - duplicates
+
+    [
+      gettext("New files imported: %{n}", n: confirmed),
+      gettext("Duplicate uploads skipped: %{n}", n: duplicates),
+      if(other > 0, do: gettext("Files not confirmed: %{n}", n: other)),
+      if(is_integer(receipt["groups_committed"]),
+        do: gettext("Import groups committed: %{n}", n: receipt["groups_committed"])
+      )
+    ]
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp export_lines(receipt) when is_map(receipt) do
+    for {key, message} <- [
+          {"files_imported", fn n -> gettext("New files imported: %{n}", n: n) end},
+          {"duplicates", fn n -> gettext("Duplicate uploads skipped: %{n}", n: n) end},
+          {"added_drives", fn n -> gettext("Drives added: %{n}", n: n) end},
+          {"merged_drives", fn n -> gettext("Drives extended: %{n}", n: n) end},
+          {"skipped_drives", fn n -> gettext("Drives already covered: %{n}", n: n) end},
+          {"added_charges", fn n -> gettext("Charges added: %{n}", n: n) end},
+          {"skipped_charges", fn n -> gettext("Charges already covered: %{n}", n: n) end},
+          {"added_states", fn n -> gettext("States added: %{n}", n: n) end},
+          {"enriched_positions", fn n -> gettext("Positions enriched: %{n}", n: n) end}
+        ],
+        n = receipt[key],
+        is_integer(n) and n >= 0,
+        do: message.(n)
+  end
+
+  defp export_lines(_), do: []
+
   defp fmt(value) when value in [nil, ""], do: "—"
   defp fmt(value) when is_binary(value), do: value
   defp fmt(value), do: to_string(value)
