@@ -23,6 +23,13 @@ _LOGGER = logging.getLogger(__name__)
 PAGE = 1000
 
 
+def vehicle_filter(vin):
+    value = (vin or "").strip().upper()
+    if not value or not all(ch.isascii() and (ch.isalnum() or ch == "-") for ch in value):
+        raise ValueError("a complete destination VIN is required")
+    return "ilike." + value
+
+
 class EvconduitError(RuntimeError):
     pass
 
@@ -104,7 +111,7 @@ class Evconduit:
                 "xpeng_trips",
                 {
                     "select": "*",
-                    "vin": f"eq.{vin}",
+                    "vin": vehicle_filter(vin),
                     "order": "started_at.asc",
                 },
             )
@@ -118,7 +125,7 @@ class Evconduit:
                 "xpeng_charging_sessions",
                 {
                     "select": "*",
-                    "vin": f"eq.{vin}",
+                    "vin": vehicle_filter(vin),
                     "order": "started_at.asc",
                 },
             )
@@ -129,7 +136,7 @@ class Evconduit:
     def positions(self, vin: str, since: str | None = None) -> list[dict[str, Any]]:
         params = {
             "select": "vin,recorded_at,latitude,longitude,speed_kmh,heading,altitude_m,accuracy_m,source",
-            "vin": f"eq.{vin}",
+            "vin": vehicle_filter(vin),
             "order": "recorded_at.asc",
         }
         if since:
@@ -142,7 +149,7 @@ class Evconduit:
         rows = list(
             self._pages(
                 "xpeng_tyre_pressures",
-                {"select": "*", "vin": f"eq.{vin}", "order": "recorded_at.asc"},
+                {"select": "*", "vin": vehicle_filter(vin), "order": "recorded_at.asc"},
             )
         )
         _LOGGER.info("EVConduit: %d tyre readings", len(rows))
