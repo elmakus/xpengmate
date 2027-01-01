@@ -2,6 +2,11 @@
 title: Advanced installation with Traefik, Let's Encrypt & HTTP Basic Auth
 ---
 
+:::info XPengMate
+This page documents the upstream Tesla deployment. The XPENG fork uses its own engine and provider, not Tesla account tokens. Follow the fork-specific [installation guide](../installation/docker.md) and keep private services off the public network.
+:::
+
+
 In case you wish to make TeslaMate publicly available on the Internet, it is strongly recommended to secure the web interface and allow access to Grafana only with a password. This guide provides a _[docker-compose.yml](#docker-composeyml)_ which differs from the basic installation in the following aspects:
 
 - Both publicly accessible services, TeslaMate and Grafana, sit behind a reverse proxy (Traefik) which terminates HTTPS traffic
@@ -105,7 +110,7 @@ services:
       - mosquitto-data:/mosquitto/data
 
   proxy:
-    image: traefik:v3.6
+    image: traefik:v3.8
     restart: always
     command:
       - "--global.sendAnonymousUsage=false"

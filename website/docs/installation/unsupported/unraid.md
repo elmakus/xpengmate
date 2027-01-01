@@ -3,9 +3,14 @@ title: Unraid install (no support)
 sidebar_label: Unraid (no support)
 ---
 
+:::caution XPengMate installations
+This archived manual recipe is for **TeslaMate**, not a supported XPengMate installation. For an XPENG use the [fork Compose guide](../docker.md); retain existing volumes and PostgreSQL major during upgrades. The recipe below does not install the XPENG engine or history service.
+:::
+
+
 This document provides the necessary steps for installation of TeslaMate on Unraid. You can either:
 
-- use [Docker Compose for Unraid](https://docs.ibracorp.io/docker-compose/docker-compose-for-unraid) and follow the [Docker Compose installation guide](installation/docker.md) to set up TeslaMate, which is the recommended method and is supported,
+- use [Docker Compose for Unraid](https://docs.ibracorp.io/docker-compose/docker-compose-for-unraid) and follow the [Docker Compose installation guide](../docker.md) to set up TeslaMate, which is the recommended method and is supported,
 - or install the containers individually using the Unraid Community Apps store, without any support.
 
 ## Requirements

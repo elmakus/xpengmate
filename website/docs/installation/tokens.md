@@ -3,6 +3,11 @@ title: Generating Tokens
 sidebar_label: Generating Tokens
 ---
 
+:::info XPengMate
+This page documents Tesla OAuth. The XPENG fork uses its own engine and provider, not Tesla account tokens. Follow the fork-specific [installation guide](../installation/docker.md) and keep private services off the public network.
+:::
+
+
 ## Types of tokens
 
 There are two types of tokens:

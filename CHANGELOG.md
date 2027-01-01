@@ -1,10 +1,21 @@
 # Changelog
 
-## [unreleased]
+## Unreleased (XPengMate)
 
 ### XPengMate development base
 
 - Reconcile TeslaMate v4.4.0 through v4.6.0 with the XPENG acquisition and history services. The displayed revision identifies the fork build; update checks continue to use XPengMate releases. This entry is not an upstream release tag.
+
+### What changes for XPENG installations
+
+- Preserve separately recorded battery energy, charger input and booked amounts. A range prediction or missing meter reading is not a measured consumption figure.
+- Use the configured per-car usable capacity and qualifying charge measurements for Battery Health. Keep fixed identifiers for imported records, charts and MQTT discovery.
+- Update the bundled Grafana to 13.4.1; the 25 existing dashboards remain provisioned under their existing UIDs. Keep existing PostgreSQL 18 storage intact.
+- See [the migration and rollback checklist](docs/UPGRADE_4_6.md). Fork CI does not publish release images by default. This development entry is not a deployment, an XPengMate release, or a claim that all Tesla-only features apply.
+
+### TeslaMate upstream history
+
+The earlier bullets below were inherited from the previous base. For the complete upstream changes, see the [4.5.0](https://github.com/teslamate-org/teslamate/releases/tag/v4.5.0) and [4.6.0](https://github.com/teslamate-org/teslamate/releases/tag/v4.6.0) notes.
 
 ### MQTT topics of values the car does not report
 

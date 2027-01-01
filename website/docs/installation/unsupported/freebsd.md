@@ -3,6 +3,11 @@ title: Manual install - FreeBSD (no support)
 sidebar_label: Manual - FreeBSD (no support)
 ---
 
+:::caution XPengMate installations
+This archived manual recipe is for **TeslaMate**, not a supported XPengMate installation. For an XPENG use the [fork Compose guide](../docker.md); retain existing volumes and PostgreSQL major during upgrades. The recipe below does not install the XPENG engine or history service.
+:::
+
+
 This document provides the necessary steps for installation of TeslaMate in a FreeBSD jail. The **recommended and most straightforward installation approach is through the use of [Docker](../docker.md)**, however this walkthrough provides the necessary steps for manual installation in a FreeBSD 13.0 environment.
 It assumes that pre-requisites are met and only basic instructions are provided and should also work in FreeBSD before 13.0.
 

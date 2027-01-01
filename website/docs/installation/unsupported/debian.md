@@ -3,6 +3,11 @@ title: Manual install - Debian (no support)
 sidebar_label: Manual - Debian (no support)
 ---
 
+:::caution XPengMate installations
+This archived manual recipe is for **TeslaMate**, not a supported XPengMate installation. For an XPENG use the [fork Compose guide](../docker.md); retain existing volumes and PostgreSQL major during upgrades. The recipe below does not install the XPENG engine or history service.
+:::
+
+
 This document provides the necessary steps for installation of TeslaMate on a vanilla Debian or Ubuntu system. The **recommended and most straightforward installation approach is through the use of [Docker](../docker.md)**, however this walkthrough provides the necessary steps for manual installation in an aptitude (Debian/Ubuntu) environment.
 
 ## Requirements
