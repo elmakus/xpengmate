@@ -985,11 +985,16 @@ defmodule TeslaMate.Vehicles.Vehicle do
     # This optional dashboard reference is not a logging/streaming setting.
     # A reference-only change must not reconnect even a currently down stream.
     operational = CarSettings.__schema__(:fields) -- [:usable_kwh_new]
-    ref_only? = old_settings.usable_kwh_new != settings.usable_kwh_new and
-      Map.take(old_settings, operational) == Map.take(settings, operational)
+
+    ref_only? =
+      old_settings.usable_kwh_new != settings.usable_kwh_new and
+        Map.take(old_settings, operational) == Map.take(settings, operational)
+
     data =
       case {settings, state, data} do
-        _ when ref_only? -> data
+        _ when ref_only? ->
+          data
+
         {%CarSettings{use_streaming_api: false}, _state, %Data{stream_pid: pid}}
         when is_pid(pid) ->
           stop_stream(data)
@@ -2179,7 +2184,13 @@ defmodule TeslaMate.Vehicles.Vehicle do
       Repo.transaction(fn ->
         car =
           if is_integer(data.import_run_id) do
-            Log.fill_csv_metadata(data.registration_claim, data.import_run_id, data.car, vehicle, attrs)
+            Log.fill_csv_metadata(
+              data.registration_claim,
+              data.import_run_id,
+              data.car,
+              vehicle,
+              attrs
+            )
           else
             {:ok, car} = call(data.deps.log, :update_car, [data.car, attrs, opts])
             car

@@ -185,7 +185,6 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
 
       assert_receive {:start_state, ^car, :online, date: _}
 
-
       # The newer poll shows its position; the elevation is the newest frame's.
       assert_receive {:pubsub,
                       {:broadcast, _, _,
@@ -669,7 +668,7 @@ defmodule TeslaMate.Vehicles.Vehicle.StreamingTest do
 
     assert position == %{
              latitude: 42.1,
-               est_battery_range_km: 321.87,
+             est_battery_range_km: 321.87,
              longitude: 42.0,
              speed: 80,
              battery_level: 60,
