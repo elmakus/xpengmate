@@ -76,6 +76,37 @@ defmodule TeslaMateWeb.DriveControllerTest do
       assert track_name == DateTime.to_iso8601(drive.start_date)
     end
 
+    test "a missing pair breaks the GPX segment without inventing an origin", %{conn: conn} do
+      {:ok, drive} = Log.start_drive(car_fixture())
+      t = ~U[2026-01-02 03:04:00.000000Z]
+      {:ok, _} = Log.insert_position(drive, %{date: t, latitude: 0, longitude: 0, gps_as_of: t})
+      {:ok, _} = Log.insert_position(drive, %{date: DateTime.add(t, 1), speed: 20})
+
+      {:ok, _} =
+        Log.insert_position(drive, %{
+          date: DateTime.add(t, 3),
+          latitude: 1,
+          longitude: 2,
+          gps_as_of: DateTime.add(t, 2)
+        })
+
+      doc =
+        conn
+        |> get(Routes.drive_path(conn, :gpx, drive.id))
+        |> response(200)
+        |> Floki.parse_document!()
+
+      assert [first, second] = Floki.find(doc, "trkseg")
+      assert length(Floki.find(first, "trkpt")) == 1 and length(Floki.find(second, "trkpt")) == 1
+
+      assert Decimal.equal?(
+               Decimal.new(hd(Floki.attribute(Floki.find(first, "trkpt"), "lat"))),
+               0
+             )
+
+      assert Floki.text(Floki.find(second, "time")) == DateTime.to_iso8601(DateTime.add(t, 2))
+    end
+
     test "returns 404 on drive not found", %{conn: conn} do
       assert conn = get(conn, Routes.drive_path(conn, :gpx, "4"))
       assert conn.status == 404

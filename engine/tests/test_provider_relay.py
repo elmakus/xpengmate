@@ -43,6 +43,8 @@ def build_vehicle() -> dict:
         "charge_state": {
             "battery_level": 59,
             "battery_range": 196.3,
+            "ideal_battery_range": 196.3, "est_battery_range": 196.3,
+            "charge_miles_added_ideal": 1.2, "charge_miles_added_rated": 1.2,
             # Fractional values, as xpengtoolkit reports a live XPENG charge.
             "charge_energy_added": 12.53,
             "charger_actual_current": 9.4,
@@ -189,7 +191,11 @@ class ProviderRelayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(charge["charger_phases"], 1)
         # Decimals TeslaMate stores as :decimal keep their precision.
         self.assertEqual(charge["charge_energy_added"], 12.53)
-        self.assertEqual(charge["battery_range"], 196.3)
+        self.assertEqual(charge["est_battery_range"], 196.3)
+        for field in ("battery_range","ideal_battery_range","charge_miles_added_ideal","charge_miles_added_rated"):
+            self.assertIsNone(charge[field])
+        from xpeng_engine.proxy import stream_without_unproved_fields
+        self.assertEqual(stream_without_unproved_fields("100,196,196,11",["est_range","range","speed"]), "100,196,,11")
 
     async def test_streaming_rewrites_the_token(self) -> None:
         async with aiohttp.ClientSession() as session:

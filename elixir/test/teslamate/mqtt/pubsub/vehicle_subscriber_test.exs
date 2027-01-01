@@ -403,23 +403,28 @@ defmodule TeslaMate.Mqtt.PubSub.VehicleSubscriberTest do
     assert_receive {MqttPublisherMock, {:publish, "teslamate/cars/0/speed", "", _}}
   end
 
-  test "never publishes an empty location", %{test: name} do
+  test "an observed loss of fix clears the retained location, including its acquisition time", %{
+    test: name
+  } do
     {:ok, pid} = start_subscriber(name, 0)
 
     assert_receive {VehiclesMock, {:subscribe_to_summary, 0}}
 
     drain_discovery_configs()
 
-    send(pid, %Summary{state: :online, latitude: 52.5, longitude: 13.4})
-    assert_receive {MqttPublisherMock, {:publish, "teslamate/cars/0/location", _, _}}
+    send(pid, %Summary{state: :online, latitude: 52.5, longitude: 13.4, gps_as_of: 1000})
+    assert_receive {MqttPublisherMock, {:publish, "teslamate/cars/0/location", point, _}}
+    assert Jason.decode!(point)["gps_as_of"] == 1000
 
     # The car reports no position: latitude and longitude are cleared, the
-    # location — the device tracker's JSON attributes — keeps its last value
+    # location must not retain an undated false current position
     send(pid, %Summary{state: :online, observed_nil: [:latitude, :longitude]})
 
     assert_receive {MqttPublisherMock, {:publish, "teslamate/cars/0/latitude", "", _}}
     assert_receive {MqttPublisherMock, {:publish, "teslamate/cars/0/longitude", "", _}}
-    refute_receive {MqttPublisherMock, {:publish, "teslamate/cars/0/location", _, _}}
+
+    assert_receive {MqttPublisherMock,
+                    {:publish, "teslamate/cars/0/location", "", [retain: true, qos: 1]}}
   end
 
   test "publishes geofence only if it has changed", %{test: name} do

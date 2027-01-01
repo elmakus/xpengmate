@@ -1,5 +1,5 @@
 <div class="car card">
-  <div class="card-image">
+  <div :if={!is_nil(@summary.latitude) and !is_nil(@summary.longitude)} class="card-image">
     <.tile_preconnect />
     <figure
       id={"map_#{@car.id}_container"}

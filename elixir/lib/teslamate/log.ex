@@ -197,10 +197,7 @@ defmodule TeslaMate.Log do
     Repo.transaction(fn ->
       Repo.one!(from c in Car, where: c.id == ^position.car_id, select: c.id, lock: "FOR UPDATE")
 
-      stale =
-        Repo.exists?(
-          from p in Position, where: p.car_id == ^position.car_id and p.gps_as_of >= ^fix
-        )
+      newest = newest_fix(position.car_id, fix)
 
       first_seen =
         if position.drive_id do
@@ -212,15 +209,23 @@ defmodule TeslaMate.Log do
       boundary = DateTime.truncate(first_seen || attrs.date, :second)
 
       stale =
-        stale or DateTime.compare(fix, boundary) == :lt or
+        not is_nil(newest) or DateTime.compare(fix, boundary) == :lt or
           DateTime.compare(fix, attrs.date) == :gt
 
       values =
         if stale,
-          do: Map.merge(attrs, %{latitude: nil, longitude: nil, gps_as_of: nil}),
+          do: Map.merge(attrs, %{latitude: nil, longitude: nil, gps_as_of: nil, elevation: nil}),
           else: attrs
 
-      case Repo.insert(Position.changeset(position, values)) do
+      result =
+        if position.drive_id && is_nil(first_seen) && same_standalone_fix?(newest, attrs) do
+          # Startup wrote this very acquisition before it learned that the car was driving.
+          newest |> Ecto.Changeset.change(drive_id: position.drive_id) |> Repo.update()
+        else
+          Repo.insert(Position.changeset(position, values))
+        end
+
+      case result do
         {:ok, row} -> row
         {:error, changeset} -> Repo.rollback(changeset)
       end
@@ -229,6 +234,31 @@ defmodule TeslaMate.Log do
 
   defp insert_position_record(position, attrs),
     do: Repo.insert(Position.changeset(position, attrs))
+
+  defp newest_fix(car_id, fix) do
+    Repo.one(
+      from p in Position,
+        where: p.car_id == ^car_id and p.gps_as_of >= ^fix,
+        order_by: [desc: p.gps_as_of, desc: p.id],
+        limit: 1
+    )
+  end
+
+  defp same_standalone_fix?(%Position{drive_id: nil} = p, attrs) do
+    p.date == attrs.date and p.gps_as_of == attrs.gps_as_of and
+      Enum.all?([:latitude, :longitude], fn field ->
+        original = Map.get(p, field)
+        given = Map.get(attrs, field)
+
+        not is_nil(original) and not is_nil(given) and
+          case Decimal.cast(given) do
+            {:ok, value} -> Decimal.equal?(original, value)
+            :error -> false
+          end
+      end) and not Repo.exists?(from c in ChargingProcess, where: c.position_id == ^p.id)
+  end
+
+  defp same_standalone_fix?(_, _), do: false
 
   # Order by id for PK scan; geofence map center only.
   def get_last_inserted_position do
@@ -239,10 +269,15 @@ defmodule TeslaMate.Log do
     |> Repo.one()
   end
 
-  # Filter ideal_battery_range_km so restore uses partial index, not seq scan.
+  # A current estimate-only or SOC measurement is useful without a standardized range.
   def get_latest_position(%Car{id: id}) do
     Position
-    |> where([p], p.car_id == ^id and not is_nil(p.ideal_battery_range_km))
+    |> where(
+      [p],
+      p.car_id == ^id and
+        (not is_nil(p.ideal_battery_range_km) or not is_nil(p.est_battery_range_km) or
+           not is_nil(p.rated_battery_range_km) or not is_nil(p.battery_level))
+    )
     |> order_by(desc: :date)
     |> limit(1)
     |> Repo.one()
@@ -278,7 +313,8 @@ defmodule TeslaMate.Log do
                 from(p in Position,
                   where:
                     p.drive_id == parent_as(:d).id and p.id > ^min_id and
-                      not is_nil(p.odometer) and is_nil(p.ideal_battery_range_km)
+                      not is_nil(p.odometer) and is_nil(p.ideal_battery_range_km) and
+                      is_nil(p.est_battery_range_km) and is_nil(p.rated_battery_range_km)
                 )
               ),
           select: d.id
@@ -376,14 +412,11 @@ defmodule TeslaMate.Log do
         },
         windows: [
           w: [
-            order_by: p.date,
-            frame: fragment("RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING")
+            order_by: [asc: p.date, asc: p.id],
+            frame: fragment("ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING")
           ]
         ],
-        where:
-          p.drive_id == ^id and
-            (not is_nil(p.ideal_battery_range_km) or not is_nil(p.rated_battery_range_km)) and
-            not is_nil(p.odometer),
+        where: p.drive_id == ^id,
         limit: 1
 
     # If the sum of elevation gains exceeds the max value of a smallint (32767), set it to 0.
@@ -508,6 +541,24 @@ defmodule TeslaMate.Log do
   end
 
   def start_charging_process(%Car{id: id}, %{latitude: _, longitude: _} = attrs, opts \\ []) do
+    if match?(%DateTime{}, Map.get(attrs, :gps_as_of)) do
+      Repo.transaction(fn ->
+        Repo.one!(from c in Car, where: c.id == ^id, select: c.id, lock: "FOR UPDATE")
+        existing = newest_fix(id, attrs.gps_as_of)
+        same = same_standalone_fix?(existing, attrs)
+        attrs = if existing && !same, do: %{attrs | latitude: nil, longitude: nil}, else: attrs
+
+        case start_charge(id, attrs, opts, if(same, do: existing.id)) do
+          {:ok, charge} -> charge
+          {:error, err} -> Repo.rollback(err)
+        end
+      end)
+    else
+      start_charge(id, attrs, opts, nil)
+    end
+  end
+
+  defp start_charge(id, attrs, opts, existing_id) do
     lookup_address = Keyword.get(opts, :lookup_address, true)
 
     timely =
@@ -540,8 +591,18 @@ defmodule TeslaMate.Log do
       end
 
     with {:ok, cproc} <-
-           %ChargingProcess{car_id: id, address_id: address_id, geofence_id: geofence_id}
-           |> ChargingProcess.changeset(%{start_date: DateTime.utc_now(), position: position})
+           %ChargingProcess{
+             car_id: id,
+             address_id: address_id,
+             geofence_id: geofence_id,
+             position_id: existing_id
+           }
+           |> ChargingProcess.changeset(
+             if(existing_id,
+               do: %{start_date: DateTime.utc_now()},
+               else: %{start_date: DateTime.utc_now(), position: position}
+             )
+           )
            |> Repo.insert() do
       {:ok, Repo.preload(cproc, [:address, :geofence])}
     end

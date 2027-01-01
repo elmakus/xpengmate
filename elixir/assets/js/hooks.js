@@ -233,6 +233,10 @@ export const SimpleMap = {
     this.positionInput = $position;
     this.fullscreenButton = $fullscreenButton;
 
+    const validPair = (lat, lng) => [lat, lng].every((n) => n != null && n.trim() !== "" && Number.isFinite(Number(n)));
+    const [lat, lng, heading] = ($position?.value ?? "").split(",");
+    if (!validPair(lat, lng)) return;
+
     const map = createMap({
       elId: this.el.dataset.id,
       tileLayer: JSON.parse(this.el.dataset.tileLayer),
@@ -248,7 +252,6 @@ export const SimpleMap = {
     this.map = map;
 
     const isArrow = this.el.dataset.marker === "arrow";
-    const [lat, lng, heading] = $position.value.split(",");
 
     const marker = isArrow
       ? new DirectionArrow([lat, lng], heading)
@@ -344,6 +347,11 @@ export const SimpleMap = {
     if (isArrow) {
       const setView = () => {
         const [lat, lng, heading] = $position.value.split(",");
+        if (!validPair(lat, lng)) {
+          marker.remove();
+          return;
+        }
+        if (!map.hasLayer(marker)) marker.addTo(map);
         marker.setHeading(heading);
         marker.setLatLng([lat, lng]);
         map.setView([lat, lng], map.getZoom());

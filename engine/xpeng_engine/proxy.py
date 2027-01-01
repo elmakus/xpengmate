@@ -45,21 +45,22 @@ def checked_fix(drive):
     lat,lon=drive.get("latitude"),drive.get("longitude")
     fixed,transport=drive.get("gps_as_of"),drive.get("timestamp")
     if (type(fixed) is not int or type(transport) is not int or fixed<=0
-            or fixed>transport//1000 or drive.get("gps_fix") is False
+            or transport > int(time.time() * 1000) or fixed>transport//1000 or drive.get("gps_fix") is False
             or any(type(x) not in (int,float) or not math.isfinite(x) for x in (lat,lon))
             or not (-90<=lat<=90 and -180<=lon<=180)):
         return None,None,None
     return lat,lon,fixed
 
 
-def stream_without_location(value,columns):
-    if not {"est_lat", "est_lng"}.intersection(columns):
+def stream_without_unproved_fields(value,columns):
+    unavailable = {"est_lat", "est_lng", "range", "rated_range", "ideal_range"}
+    if not unavailable.intersection(columns):
         return value
     parts=value.split(",")
     if len(parts)!=len(columns)+1:
         return None
     for i,column in enumerate(columns,1):
-        if column in ("est_lat","est_lng"):
+        if column in unavailable:
             parts[i]=""
     return ",".join(parts)
 
@@ -97,6 +98,7 @@ class ProviderProxy:
         self._started_at = 0.0
         self.requests = 0
         self.frames = 0
+        self._last_fix = {}
         self._last_error: str | None = None
         self._last_outside_temp: float | None = None
         #: Telemetry staleness as reported by the upstream provider; used to
@@ -423,12 +425,12 @@ class ProviderProxy:
                 status=502,
             )
         try:
-            body = await self._enrich_vehicle_data(body)
+            body = await self._enrich_vehicle_data(body, vehicle_id)
         except (ValueError, TypeError, OverflowError):
             return web.json_response({"error": "invalid_vehicle_data"}, status=502)
         return web.Response(status=200, body=body, content_type="application/json")
 
-    async def _enrich_vehicle_data(self, body: bytes) -> bytes:
+    async def _enrich_vehicle_data(self, body: bytes, vehicle_id: str | None = None) -> bytes:
         """Reshape the upstream vehicle_data before TeslaMate sees it.
 
         * ``charge_state``'s integer fields are rounded: TeslaMate casts them to
@@ -460,12 +462,28 @@ class ProviderProxy:
         changed = False
         drive = vehicle.get("drive_state")
         if isinstance(drive,dict):
+            stamp = drive.get("timestamp")
+            if type(stamp) is int and stamp > int(time.time() * 1000):
+                raise ValueError("vehicle measurement timestamp is in the future")
             lat,lon,fixed=checked_fix(drive)
+            if fixed is not None and vehicle_id is not None:
+                last = self._last_fix.get(vehicle_id)
+                if last and (fixed < last[0] or (fixed == last[0] and (lat, lon) != last[1:])):
+                    lat, lon, fixed = None, None, None
+                else:
+                    self._last_fix[vehicle_id] = (fixed, lat, lon)
             drive.update(latitude=lat, longitude=lon, native_latitude=lat,
                          native_longitude=lon, gps_as_of=fixed)
             changed=True
         charge = vehicle.get("charge_state")
-        if isinstance(charge, dict) and normalise_charge_state(charge):
+        if isinstance(charge, dict):
+            normalise_charge_state(charge)
+            # The XPeng relay exposes the same prediction under several Tesla aliases.
+            for field in ("battery_range", "ideal_battery_range", "charge_miles_added_ideal", "charge_miles_added_rated"):
+                charge[field] = None
+            estimate = charge.get("est_battery_range")
+            if type(estimate) not in (float, int) or not math.isfinite(estimate) or estimate < 0:
+                charge["est_battery_range"] = None
             changed = True
         if value is not None:
             climate = vehicle.get("climate_state")
@@ -555,6 +573,7 @@ class ProviderProxy:
             await ws_upstream.send_str(message.data)
 
     async def _pump_upstream(self, ws_upstream: Any, ws_client: Any, subscriptions) -> None:
+        last_by_tag = {}
         async for message in ws_upstream:
             if message.type == aiohttp.WSMsgType.TEXT:
                 self.frames += 1
@@ -569,11 +588,18 @@ class ProviderProxy:
                     original=payload.get("value")
                     if cols is None or not isinstance(original,str):
                         continue
-                    value=stream_without_location(original,cols)
+                    tag = str(payload.get("tag"))
+                    try:
+                        stamp = int(payload["value"].split(",", 1)[0])
+                    except ValueError:
+                        continue
+                    if not last_by_tag.get(tag, 0) < stamp <= int(time.time() * 1000):
+                        continue
+                    value=stream_without_unproved_fields(payload["value"],cols)
                     if value is None:
                         continue
-                    stamp, _, fields = value.partition(",")
-                    if fields.strip(", "):
+                    last_by_tag[tag] = stamp
+                    if value.partition(",")[2].strip(", "):
                         self._note_frame(stamp)
                     payload["value"]=value
                     await ws_client.send_json(payload)

@@ -121,8 +121,8 @@ defmodule TeslaMate.Mqtt.PubSub.VehicleSubscriber do
   # is an observation (`Summary.observed_nil`); a field not observed since the
   # start is not published, so its retained value stays. The stored car's
   # trim badging is no observation and is always published. The location is
-  # the JSON attributes topic of the Home Assistant device tracker and never
-  # published empty.
+  # the JSON attributes topic of the Home Assistant device tracker. Clear it on
+  # observed fix loss, but not merely because a new process has started.
   @publish_if_nil ~w(trim_badging)a
 
   @impl true
@@ -339,7 +339,9 @@ defmodule TeslaMate.Mqtt.PubSub.VehicleSubscriber do
 
     case lat_lng do
       nil ->
-        map
+        if Enum.any?([:latitude, :longitude], &(&1 in summary.observed_nil)),
+          do: Map.put(map, :location, ""),
+          else: map
 
       {lat, lon} ->
         location =
@@ -347,6 +349,11 @@ defmodule TeslaMate.Mqtt.PubSub.VehicleSubscriber do
             latitude: lat,
             longitude: lon
           }
+          |> then(fn coordinates ->
+            if summary.gps_as_of,
+              do: Map.put(coordinates, :gps_as_of, summary.gps_as_of),
+              else: coordinates
+          end)
           |> Jason.encode!()
 
         Map.put(map, :location, location)

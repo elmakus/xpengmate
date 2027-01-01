@@ -144,3 +144,18 @@ class StateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+class RangeUnitTests(unittest.TestCase):
+    def test_input_unit_finite_range_but_never_a_standardized_range(self):
+        from xpeng_engine.ha_source import build_raw
+        from xpeng_engine.ha_source import _number
+        self.assertIsNone(_number({"speed":"NaN"}, "speed"))
+        def find(obj):
+            if isinstance(obj,dict):
+                if "avalible_driving_distance" in obj:return True,obj["avalible_driving_distance"]
+                for value in obj.values():
+                    hit,result=find(value)
+                    if hit:return True,result
+            return False,None
+        for value,unit,expected in [("100","mi",160.9344),("100","km",100),("2","ly",None),("NaN","km",None),("0","km",0)]:
+            self.assertEqual(find(build_raw({"range":value,"range_unit":unit})[0]),(True,expected))
