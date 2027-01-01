@@ -96,15 +96,18 @@ def _nearest(db, timestamp, low, high, vin):
     return tuple(best)
 
 
-def enrich(store: Any, paths: str | list[str]) -> int:
+def enrich(store: Any, paths: str | list[str], *, verified_vin=None) -> int:
     """Only fill missing position fields; a sparse route cannot repair a drive summary."""
     files = [resolve_zip(paths)] if isinstance(paths, str) else paths
     matched = 0
-    # Archive ingestion validates every participant first; standalone enrichment
-    # must not canonicalize a foreign/masked VIN without the same proof.
-    from export_parser import validate_destinations
-    validate_destinations(store.conn,files,store.vin)
-    with _stage(files,verified_vin=store.vin.upper()) as db:
+    # Only the optional snapshot path passes an already-verified, private copy.
+    if verified_vin is None:
+        from export_parser import validate_destinations
+        validate_destinations(store.conn,files,store.vin)
+        verified_vin=store.vin.upper()
+    elif verified_vin != store.vin.upper():
+        raise ValueError("destination vehicle mismatch")
+    with _stage(files,verified_vin=verified_vin) as db:
         first, last = db.execute("SELECT min(t),max(t) FROM samples").fetchone()
         if first is None:
             return 0

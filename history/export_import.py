@@ -33,7 +33,8 @@ from export_receipts import ATTEMPTS, note_attempt, STAGES, GroupHeld, alias, lo
 from pathlib import Path
 from typing import Any
 
-from export_inbox import MAX_FILE_BYTES, MAX_BATCH_BYTES, published_identity
+from export_inbox import MAX_FILE_BYTES, MAX_BATCH_BYTES
+from frozen_zip import copy_zip
 from history_writer import writer, WriterBusy
 from export_owned import allow_revision, ownership, digest
 from dataclasses import asdict
@@ -593,24 +594,14 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
         if source in frozen:
             return frozen[source]
         folder = Path(tempfile.mkdtemp(dir=scratch))
-        path = folder / source.name
-        hasher = hashlib.sha256()
-        size = 0
-        with source.open("rb") as original, path.open("xb") as out:
-            for chunk in iter(lambda: original.read(1024*1024), b""):
-                size += len(chunk)
-                if size > MAX_FILE_BYTES or used + size > MAX_BATCH_BYTES:
-                    path.unlink()
-                    raise GroupHeld("source_snapshot_size_limit")
-                hasher.update(chunk)
-                out.write(chunk)
-        expected = published_identity(source)
-        if expected is not None and expected != (size, hasher.hexdigest()):
-            path.unlink()
-            raise GroupHeld("published_batch_changed")
+        try:
+            path,size,digest=copy_zip(source,folder,min(MAX_FILE_BYTES,MAX_BATCH_BYTES-used))
+        except ValueError as exc:
+            if str(exc) in ("published_batch_changed","source_snapshot_size_limit"):
+                raise GroupHeld(str(exc)) from exc
+            raise
         used += size
-        path.chmod(0o400)
-        frozen[source] = path, hasher.hexdigest()
+        frozen[source] = path,digest
         return frozen[source]
 
     def outcome(sha,state,reason=None):
