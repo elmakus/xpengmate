@@ -35,6 +35,7 @@ import psycopg
 from export_inbox import (MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, NameConflict, batches,
                           claim_batch, clean_stages, committed_files, failed_batches, mark_failed, mark_done, verified_files,
                           publish, stage_batch, validate_zip)
+from history_vehicle import vehicle_id
 
 try:
     import aiohttp
@@ -130,17 +131,18 @@ def database_freshness(vin: str) -> dict[str, Any]:
         return {"error": "database URL is not configured"}
     result: dict[str, Any] = {"tables": {}, "counts": {}}
     queries = {
-        "drives": "select count(*), min(start_date), max(start_date) from drives d join cars c on c.id = d.car_id where c.vin = %s",
-        "charges": "select count(*), min(start_date), max(start_date) from charging_processes cp join cars c on c.id = cp.car_id where c.vin = %s",
-        "positions": "select count(*), min(date), max(date) from positions p join cars c on c.id = p.car_id where c.vin = %s",
-        "states": "select count(*), min(start_date), max(start_date) from states s join cars c on c.id = s.car_id where c.vin = %s",
-        "charge_samples": "select count(*), min(c2.date), max(c2.date) from charges c2 join charging_processes cp on cp.id = c2.charging_process_id join cars c on c.id = cp.car_id where c.vin = %s",
+        "drives": "select count(*), min(start_date), max(start_date) from drives d join cars c on c.id = d.car_id where c.id = %s",
+        "charges": "select count(*), min(start_date), max(start_date) from charging_processes cp join cars c on c.id = cp.car_id where c.id = %s",
+        "positions": "select count(*), min(date), max(date) from positions p join cars c on c.id = p.car_id where c.id = %s",
+        "states": "select count(*), min(start_date), max(start_date) from states s join cars c on c.id = s.car_id where c.id = %s",
+        "charge_samples": "select count(*), min(c2.date), max(c2.date) from charges c2 join charging_processes cp on cp.id = c2.charging_process_id join cars c on c.id = cp.car_id where c.id = %s",
     }
     try:
         with psycopg.connect(DATABASE_URL, autocommit=True) as connection:
             with connection.cursor() as cursor:
+                target = vehicle_id(cursor,vin)
                 for table, sql in queries.items():
-                    cursor.execute(sql, (vin,))
+                    cursor.execute(sql, (target,))
                     count, oldest, newest = cursor.fetchone()
                     result["counts"][table] = int(count or 0)
                     result["tables"][table] = {
@@ -155,7 +157,12 @@ def database_freshness(vin: str) -> dict[str, Any]:
                         else None,
                     }
                 cursor.execute(
-                    "select count(*) from xpengmate_import"
+                    """SELECT count(*) FROM xpengmate_import i JOIN (
+                        SELECT 'drive' AS kind,id FROM drives WHERE car_id=%(id)s
+                        UNION ALL SELECT 'state',id FROM states WHERE car_id=%(id)s
+                        UNION ALL SELECT 'position',id FROM positions WHERE car_id=%(id)s
+                        UNION ALL SELECT 'charging_process',id FROM charging_processes WHERE car_id=%(id)s
+                    ) t ON t.kind=i.kind AND t.id=i.target_id""", {"id":target}
                 )
                 result["tracked_rows"] = int(cursor.fetchone()[0] or 0)
     except Exception as exc:  # noqa: BLE001
@@ -165,14 +172,17 @@ def database_freshness(vin: str) -> dict[str, Any]:
 
 async def source_freshness(session: "aiohttp.ClientSession", config: dict[str, Any], vin: str) -> dict[str, Any]:
     """A newest event is authoritative only at the end of a complete collection."""
+    vin = (vin or "").strip().upper()
     mode = config.get("mode") or "unconfigured"
     count = 0
     newest = None
     try:
+        if not vin or not all(ch.isascii() and (ch.isalnum() or ch == "-") for ch in vin):
+            raise ValueError("unverified destination")
         if mode == "supabase":
             url = config["supabase_url"].rstrip("/") + "/rest/v1/xpeng_trips"
             headers = {"apikey": config["service_key"], "Authorization": "Bearer " + config["service_key"]}
-            params = {"select": "started_at", "vin": f"eq.{vin}", "order": "started_at.desc", "limit": "1"}
+            params = {"select": "started_at", "vin": f"ilike.{vin}", "order": "started_at.desc", "limit": "1"}
         elif mode == "api":
             base = config["api_url"].rstrip("/")
             url = (base if base.endswith("/api/v1/xpeng") else base + "/api/v1/xpeng") + "/trips"

@@ -67,3 +67,24 @@ class DurableStatusTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result["last_run"]["state"],"unreadable")
                 current.write_text('{"ok":true}')
                 self.assertTrue(json.loads((await svc.handle_status(None)).text)["ok"])
+
+@unittest.skipUnless(os.getenv("XPENGMATE_TEST_DSN"),"requires disposable PostgreSQL")
+class VehicleFreshnessTest(unittest.TestCase):
+    def test_normalized_vin_has_one_target_for_weather_and_status(self):
+        from unittest.mock import patch
+        from uuid import uuid4
+        import server
+        from history_vehicle import vehicle_id
+        dsn=os.environ["XPENGMATE_TEST_DSN"]
+        with psycopg.connect(dsn) as db, db.cursor() as cur:
+            self.assertEqual(db.execute("SELECT current_database(),inet_server_addr()").fetchone(),("xpengmate_campaign_test",None))
+            cur.execute("CREATE TEMP TABLE cars (id int,vin text)")
+            cur.executemany("INSERT INTO cars VALUES (%s,%s)",[(71,'TeSt-Car'),(72,'other-car')])
+            self.assertEqual(vehicle_id(cur,'  TEST-CAR '),71)
+            cur.execute("INSERT INTO cars VALUES(73,'test-car')")
+            with self.assertRaises(ValueError):
+                vehicle_id(cur,'Test-Car')
+            with self.assertRaises(ValueError):
+                vehicle_id(cur,' ')
+        with patch.object(server,'DATABASE_URL',dsn):
+            self.assertIn("error",server.database_freshness("MISSING-"+uuid4().hex))

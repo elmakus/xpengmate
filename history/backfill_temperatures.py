@@ -25,6 +25,7 @@ import math
 import aiohttp
 from history_writer import writer
 import psycopg
+from history_vehicle import vehicle_id
 
 _LOGGER = logging.getLogger("xpengmate.backfill.temperatures")
 
@@ -175,12 +176,11 @@ def run(*, conn=None, env=None) -> int:
 
     with writer(dsn,conn) as conn, conn.transaction():
         with conn.cursor() as cur:
-            cur.execute("SELECT id FROM cars WHERE vin = %s", (vin,))
-            row = cur.fetchone()
-            if not row:
-                print(f"car {vin} is not in the database", file=sys.stderr)
+            try:
+                car_id = vehicle_id(cur,vin)
+            except ValueError as exc:
+                print(str(exc),file=sys.stderr)
                 return 1
-            car_id = int(row[0])
             cur.execute(
                 "SELECT min(date) FROM positions WHERE car_id = %s", (car_id,)
             )
