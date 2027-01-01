@@ -367,16 +367,11 @@ def tesla_vehicle_state(
     because the integration's passive query cadence is minutes-to-an-hour and a
     sleeping car answers with a stub.
 
-    * a driving or charging car is online, whatever the age of the last frame;
-    * a disconnected cloud socket is ``offline`` (nothing can be learned);
-    * a parked car with no real data for ``ASLEEP_SECONDS`` is ``asleep``.
+    A current socket and recent vehicle evidence are needed. Silence alone
+    cannot establish sleep, even if the last received frame indicated activity.
     """
-    if charging or driving:
-        return "online"
-    if not mqtt_connected:
+    if not mqtt_connected or data_age_seconds is None or data_age_seconds > ASLEEP_SECONDS:
         return "offline"
-    if data_age_seconds is not None and data_age_seconds > ASLEEP_SECONDS:
-        return "asleep"
     return "online"
 
 
@@ -835,8 +830,8 @@ def snapshot_from_coordinator(coordinator: Any) -> Telemetry:
         last = None
     last_epoch = last.timestamp() if last is not None else None
     silence = poll.get("meaningful_silence_seconds")
-    if silence is None and last_epoch is not None:
-        silence = now - last_epoch
+    if last_epoch is not None:
+        silence = max(0, now - last_epoch, silence or 0)
     weather = getattr(coordinator, "weather", None) or {}
     appearance = getattr(coordinator, "vehicle_appearance", None) or {}
     payload = getattr(coordinator, "data", None) or {}

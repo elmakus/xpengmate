@@ -31,7 +31,7 @@ from .mqtt_client import XPengMQTTClient
 from .outside_temp import OutsideTemperature
 from .sleep_status import SleepStatus
 from .state import EngineState
-from .teslamate_mapping import is_charging, is_driving
+from .teslamate_mapping import is_charging, is_driving, tesla_vehicle_state
 from .teslamate_provider import ProviderOptions, TeslaMateProvider
 
 _LOGGER = logging.getLogger(__name__)
@@ -369,14 +369,11 @@ class Engine:
                         _LOGGER.warning("reconnect failed", exc_info=True)
 
     def _is_active(self) -> bool:
-        raw = self.state.data
-        try:
-            return not self.state_is_parked(raw)
-        except Exception:  # noqa: BLE001
-            return False
-
-    def state_is_parked(self, raw: dict[str, Any]) -> bool:
-        return not (is_driving(raw) or is_charging(raw))
+        snapshot = self.state.snapshot()
+        driving, charging = is_driving(snapshot.raw), is_charging(snapshot.raw)
+        return (driving or charging) and tesla_vehicle_state(
+            mqtt_connected=snapshot.mqtt_connected, data_age_seconds=snapshot.data_age_seconds,
+            driving=driving, charging=charging) == "online"
 
     async def _poll_loop(self) -> None:
         while True:
