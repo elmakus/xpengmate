@@ -33,6 +33,8 @@ class SnapshotTests(unittest.TestCase):
     def test_cumulative_input_rejects_negative_and_nonfinite_but_preserves_zero(self):
         row=dict(vin="CAR",started_at="2026-01-01T01:00:00Z",ended_at="2026-01-01T02:00:00Z",energy_input_kwh=0)
         self.assertEqual(validated_rows([row],"CAR","sessions"),[row])
+        signed=dict(row,energy_dc_kwh=-0.2)
+        self.assertEqual(validated_rows([signed],"CAR","sessions"),[signed])
         for value in (-1,float("nan"),float("inf")):
             with self.assertRaises(ValueError):validated_rows([dict(row,energy_input_kwh=value)],"CAR","sessions")
 
