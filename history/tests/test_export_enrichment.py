@@ -35,3 +35,14 @@ class EnrichmentTests(unittest.TestCase):
                 [(22,99.99),(22,None),(None,None),(22,30),(None,None)])
             self.assertEqual(enrich(store, str(source)), 0)
             self.assertEqual(float(conn.execute("SELECT start_km FROM drives").fetchone()[0]),100.01)
+
+    def test_exact_disputed_soc_is_not_replaced_by_agreeing_neighbors(self):
+        from export_parser import _stage
+        from export_enrich import _nearest
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "one.zip")
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("driving_power_energy_di.csv","timer,vin,ldcu_bms_soc_disp\n999,A,51\n1000,A,30\n1000,A,70\n1001,A,51\n")
+                z.writestr("driving_operation_di.csv","timer,vin,cdcu_totalodometer\n1000,A,224\n")
+            with _stage([str(path)]) as db:
+                self.assertEqual(_nearest(db,1_000_000_000,999_000_000,1_001_000_000,"A"),(None,224,None))
