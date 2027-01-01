@@ -659,6 +659,7 @@
                  status poll re-renders this card. --%>
             <form
               id="exports-form"
+              phx-hook="ExportSelection"
               phx-update="ignore"
               action="/xpengmate/exports"
               method="post"
@@ -689,7 +690,7 @@
                     "Up to 12 files at once; each is stored on the history service and imported once."
                   )}
                 </p>
-                <p id="export-selection" class="has-text-info is-size-7"></p>
+                <p id="export-selection" aria-live="polite" class="has-text-info is-size-7"></p>
               </div>
 
               <div class="buttons">
@@ -702,34 +703,6 @@
                 <% end %>
               </div>
             </form>
-
-            <script>
-              (() => {
-                const form = document.getElementById("exports-form");
-                if (!form || form.dataset.selectionWired === "1") return;
-                form.dataset.selectionWired = "1";
-                const input = form.querySelector('input[type="file"]');
-                const out = document.getElementById("export-selection");
-                const render = () => {
-                  const files = Array.from(input.files || []);
-                  if (files.length === 0) {
-                    out.textContent = "";
-                    return;
-                  }
-                  const total = files.reduce((sum, file) => sum + file.size, 0);
-                  out.textContent =
-                    "Selected " +
-                    files.length +
-                    " file(s), " +
-                    (total / 1048576).toFixed(1) +
-                    " MB: " +
-                    files.map((file) => file.name).join(", ") +
-                    " — now click Upload & import.";
-                };
-                input.addEventListener("change", render);
-                render();
-              })();
-            </script>
 
             <h4 class="title is-6">{gettext("Imported export files")}</h4>
             <%= if exports["imports"] == [] do %>

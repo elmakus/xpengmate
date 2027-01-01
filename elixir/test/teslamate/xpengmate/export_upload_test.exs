@@ -147,6 +147,8 @@ defmodule TeslaMate.XpengMate.ExportFormTransportTest do
     {:ok, initial} = Tesla.get(client, root <> "/xpengmate")
     assert initial.status == 200
     form = Floki.parse_document!(initial.body)
+    assert ["ExportSelection"] == Floki.attribute(form, "#exports-form", "phx-hook")
+    assert ["polite"] == Floki.attribute(form, "#export-selection", "aria-live")
     assert ["ignore"] == Floki.attribute(form, "#exports-form", "phx-update")
     assert ["files[]"] == Floki.attribute(form, "#export-zips[multiple]", "name")
     [token] = Floki.attribute(form, "#exports-form input[name=_csrf_token]", "value")

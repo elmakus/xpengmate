@@ -51,6 +51,28 @@ export const HistoryBack = {
   },
 };
 
+// A native multipart form can be inserted by LiveView navigation or served on
+// the first page load. Bind on mount in either case; never intercept submission.
+export const ExportSelection = {
+  mounted() {
+    const input = this.el.querySelector("#export-zips");
+    const output = this.el.querySelector("#export-selection");
+    const render = () => {
+      const files = Array.from(input.files || []);
+      const total = files.reduce((sum, file) => sum + file.size, 0);
+      output.textContent = files.length
+        ? `Selected ${files.length} file(s), ${(total / 1048576).toFixed(1)} MB: ${files.map((file) => file.name).join(", ")} — now click Upload & import.`
+        : "";
+    };
+    input.addEventListener("change", render);
+    render();
+    this.unbindSelection = () => input.removeEventListener("change", render);
+  },
+  destroyed() {
+    this.unbindSelection();
+  },
+};
+
 export const LocalTime = {
   mounted() {
     this.el.innerText = toLocalTime(this.el.dataset.date);
