@@ -15,6 +15,19 @@ class SnapshotTests(unittest.TestCase):
                 with self.assertRaises(ApiError):
                     list(client.pages("trips"))
 
+    def test_blank_or_masked_destination_is_rejected_before_fetch_or_database(self):
+        import api_import
+        for vin in ("   ", "SYNTH-*"):
+            with self.subTest(vin=vin), patch.dict(os.environ, {"XPENG_VIN":vin,
+                "XPENGMATE_DATABASE_URL":"fixture-only","EVCONDUIT_API_URL":"http://synthetic.invalid",
+                "EVCONDUIT_API_KEY":"fixture"}), patch.object(api_import,"XpengDataApi") as api:
+                with self.assertRaisesRegex(ValueError,"complete destination"):
+                    api_import.run()
+                api.assert_not_called()
+            with patch("import_history.psycopg.connect") as connect:
+                with self.assertRaisesRegex(ValueError,"complete destination"): Store("fixture-only",vin,80)
+                connect.assert_not_called()
+
     def test_duplicate_conflict_or_foreign_row_invalidates_whole_collection(self):
         row = {"vin":"CAR","started_at":"2025-01-01T01:00:00Z","ended_at":"2025-01-01T02:00:00Z","id":7}
         self.assertEqual(validated_rows([row,dict(row)],"CAR","trips"),[row])
@@ -86,6 +99,44 @@ class SnapshotDBTest(unittest.TestCase):
         self.assertEqual(original,snapshot())
         apply_snapshot(self.store,"api",[],[dict(session,energy_input_kwh=11)],[],[],[])
         self.assertEqual(snapshot(),[(own_id,self.store.car_id,0,11),original[1]])
+
+    def test_contracted_owned_interval_and_wrong_original_start_hold(self):
+        self.apply([self.trip])
+        original=self.rows()
+        with self.assertRaisesRegex(ValueError,"contract"):
+            self.apply([dict(self.trip,ended_at="2026-01-01T03:10:00Z",distance_km=1)])
+        self.assertEqual(self.rows(),original)
+        with psycopg.connect(self.dsn) as c:
+            c.execute("UPDATE drives SET start_date=start_date-interval '10 minutes' WHERE id=%s",(original[0][0],))
+        with self.assertRaisesRegex(ValueError,"changed"):
+            self.apply([dict(self.trip,distance_km=12)])
+        self.assertEqual(self.rows(),original)
+
+    def test_adjacent_period_applies_but_ambiguous_overlap_does_not_advance_manifest(self):
+        adjacent=dict(self.trip,id=8,started_at=self.trip["ended_at"],ended_at="2026-01-01T04:10:00Z")
+        self.apply([self.trip,adjacent])
+        self.assertEqual(len(self.rows()),2)
+        before=self.rows()
+        middle=dict(self.trip,id=9,started_at="2026-01-01T03:50:00Z",ended_at="2026-01-01T04:05:00Z")
+        with self.assertRaisesRegex(ValueError,"overlap"):self.apply([self.trip,adjacent,middle])
+        self.assertEqual(self.rows(),before)
+
+    def test_open_native_and_overlapping_new_rows_hold_without_inserting_any(self):
+        first=dict(self.trip,id=8,started_at="2026-01-01T03:50:00Z",ended_at="2026-01-01T04:20:00Z")
+        with self.assertRaisesRegex(ValueError,"overlap"):self.apply([self.trip,first])
+        self.assertEqual(self.rows(),[])
+        self.store.prepare()
+        self.store.conn.commit()
+        with psycopg.connect(self.dsn) as c:
+            c.execute("INSERT INTO drives(car_id,start_date) VALUES (%s,'2026-01-01 02:00')",(self.store.car_id,))
+        original=self.rows()
+        with self.assertRaisesRegex(ValueError,"overlap"):self.apply([self.trip])
+        self.assertEqual(self.rows(),original)
+
+    def test_link_never_chooses_between_ambiguous_legacy_windows(self):
+        from import_history import _containing_drive
+        self.assertIsNone(_containing_drive([(0,9,1),(3,5,2)], [0,3], [9,9], 4))
+        self.assertEqual(_containing_drive([(0,9,1),(9,10,2)], [0,9], [9,10], 9),2)
 
     def test_manual_owned_field_edit_makes_whole_refresh_abort(self):
         self.apply([self.trip])

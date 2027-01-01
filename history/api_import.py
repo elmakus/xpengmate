@@ -18,7 +18,7 @@ import sys
 from datetime import datetime, timezone
 from typing import Any
 
-from import_history import Store, apply_snapshot, naive_utc, validated_rows
+from import_history import Store, apply_snapshot, configured_vin, naive_utc, validated_rows
 from xpeng_api import ApiError, XpengDataApi, build_curve
 
 _LOGGER = logging.getLogger("xpengmate.history.api")
@@ -40,7 +40,7 @@ def state_intervals(spans: list[dict[str, Any]]) -> list[tuple[datetime, datetim
 
 def run() -> int:
     dsn = os.environ.get("XPENGMATE_DATABASE_URL", "")
-    vin = os.environ.get("XPENG_VIN", "")
+    vin = configured_vin(os.environ.get("XPENG_VIN", ""))
     base_url = os.environ.get("EVCONDUIT_API_URL", "")
     api_key = os.environ.get("EVCONDUIT_API_KEY", "")
     if not dsn or not vin or not base_url or not api_key:
