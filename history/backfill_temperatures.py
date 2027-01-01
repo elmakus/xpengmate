@@ -20,13 +20,14 @@ import os
 import sys
 from typing import Any
 
+import math
+
 import aiohttp
 import psycopg
 
 _LOGGER = logging.getLogger("xpengmate.backfill.temperatures")
 
-DEFAULT_ENTITY = "sensor.xpeng_800783_weather_at_vehicle"
-MATCH_SECONDS = 5400  # half an hour either side of the hourly bucket
+MATCH_SECONDS = 1800  # half an hour either side of the hourly bucket
 
 
 async def fetch_hourly_temperature(
@@ -52,6 +53,7 @@ async def fetch_hourly_temperature(
                     "statistic_ids": [entity_id],
                     "period": "hour",
                     "types": ["mean"],
+                    "units": {"temperature": "°C"},
                 }
             )
             while True:
@@ -65,22 +67,21 @@ async def fetch_hourly_temperature(
                     raise RuntimeError(f"statistics request failed: {message}")
                 result = message.get("result") or {}
                 for stat_id, rows in result.items():
+                    if stat_id != entity_id: continue
                     for row in rows or []:
                         try:
                             start_ms = int(row["start"])
                             mean = float(row["mean"])
                         except (KeyError, TypeError, ValueError):
                             continue
-                        buckets[start_ms // 1000] = round(mean, 1)
+                        if math.isfinite(mean): buckets[start_ms // 1000] = round(mean, 1)
                 break
     return buckets
 
 
 def fill_positions(conn: psycopg.Connection, car_id: int, buckets: dict[int, float]) -> int:
-    if not buckets:
-        return 0
     with conn.cursor() as cur:
-        cur.execute("DROP TABLE IF EXISTS xpengmate_outside_temp")
+        cur.execute("DROP TABLE IF EXISTS pg_temp.xpengmate_outside_temp")
         cur.execute(
             "CREATE TEMP TABLE xpengmate_outside_temp (bucket bigint PRIMARY KEY, celsius numeric)"
         )
@@ -88,26 +89,28 @@ def fill_positions(conn: psycopg.Connection, car_id: int, buckets: dict[int, flo
             "INSERT INTO xpengmate_outside_temp VALUES (%s,%s)",
             [(bucket, value) for bucket, value in buckets.items()],
         )
-        cur.execute(
-            """
-            UPDATE positions p SET outside_temp = (
-                SELECT t.celsius FROM xpengmate_outside_temp t
-                WHERE abs(t.bucket - floor(extract(epoch FROM p.date))) <= %s
-                ORDER BY abs(t.bucket - floor(extract(epoch FROM p.date)))
-                LIMIT 1
-            )
-            WHERE p.car_id = %s
-              AND p.outside_temp IS NULL
-              AND EXISTS (
-                SELECT 1 FROM xpengmate_outside_temp t
-                WHERE abs(t.bucket - floor(extract(epoch FROM p.date))) <= %s
-              )
-            """,
-            (MATCH_SECONDS, car_id, MATCH_SECONDS),
-        )
+        _fill_nearest(cur, "positions", "outside_temp", "date", car_id)
         filled = cur.rowcount
     conn.commit()
     return filled
+
+
+def _fill_nearest(cur, table, column, measurement_time, car_id):
+    # All SQL identifiers/expressions are internal constants, never configuration.
+    cur.execute(f"""
+        WITH matches AS (
+          SELECT p.id, nearest.celsius FROM {table} p
+          CROSS JOIN LATERAL (
+            SELECT min(t.celsius) AS celsius FROM (
+              SELECT celsius FROM pg_temp.xpengmate_outside_temp
+              WHERE abs(bucket-extract(epoch FROM ({measurement_time}))) <= %s
+              ORDER BY abs(bucket-extract(epoch FROM ({measurement_time})))
+              FETCH FIRST 1 ROW WITH TIES
+            ) t HAVING min(t.celsius)=max(t.celsius)
+          ) nearest
+          WHERE p.car_id=%s AND p.{column} IS NULL
+        ) UPDATE {table} p SET {column}=m.celsius FROM matches m WHERE p.id=m.id
+    """, (MATCH_SECONDS,car_id))
 
 
 def update_averages(conn: psycopg.Connection, car_id: int) -> tuple[int, int]:
@@ -146,47 +149,10 @@ def update_averages(conn: psycopg.Connection, car_id: int) -> tuple[int, int]:
         charges = cur.rowcount
         # Drives/charges without a position inside them (pre-logger history)
         # still get an average from the hourly statistics over their window.
-        cur.execute(
-            """
-            UPDATE drives d SET outside_temp_avg = (
-                SELECT t.celsius FROM xpengmate_outside_temp t
-                WHERE abs(t.bucket - floor(extract(epoch FROM (
-                        d.start_date + (d.end_date - d.start_date) / 2)))) <= 3600
-                ORDER BY abs(t.bucket - floor(extract(epoch FROM (
-                        d.start_date + (d.end_date - d.start_date) / 2))))
-                LIMIT 1
-            )
-            WHERE d.car_id = %s
-              AND d.outside_temp_avg IS NULL
-              AND EXISTS (
-                SELECT 1 FROM xpengmate_outside_temp t
-                WHERE abs(t.bucket - floor(extract(epoch FROM (
-                        d.start_date + (d.end_date - d.start_date) / 2)))) <= 3600
-              )
-            """,
-            (car_id,),
-        )
+        midpoint = "start_date + (end_date - start_date) / 2"
+        _fill_nearest(cur,"drives","outside_temp_avg",midpoint,car_id)
         drives += cur.rowcount
-        cur.execute(
-            """
-            UPDATE charging_processes c SET outside_temp_avg = (
-                SELECT t.celsius FROM xpengmate_outside_temp t
-                WHERE abs(t.bucket - floor(extract(epoch FROM (
-                        c.start_date + (c.end_date - c.start_date) / 2)))) <= 3600
-                ORDER BY abs(t.bucket - floor(extract(epoch FROM (
-                        c.start_date + (c.end_date - c.start_date) / 2))))
-                LIMIT 1
-            )
-            WHERE c.car_id = %s
-              AND c.outside_temp_avg IS NULL
-              AND EXISTS (
-                SELECT 1 FROM xpengmate_outside_temp t
-                WHERE abs(t.bucket - floor(extract(epoch FROM (
-                        c.start_date + (c.end_date - c.start_date) / 2)))) <= 3600
-              )
-            """,
-            (car_id,),
-        )
+        _fill_nearest(cur,"charging_processes","outside_temp_avg",midpoint,car_id)
         charges += cur.rowcount
     conn.commit()
     return drives, charges
@@ -197,7 +163,9 @@ def run() -> int:
     vin = os.environ.get("XPENG_VIN", "")
     ha_url = os.environ.get("XPENG_HA_URL", "")
     ha_token = os.environ.get("XPENG_HA_TOKEN", "")
-    entity = os.environ.get("XPENG_OUTSIDE_TEMP_ENTITY", DEFAULT_ENTITY)
+    entity = os.environ.get("XPENG_OUTSIDE_TEMP_ENTITY", "").strip()
+    if not entity.startswith("sensor."):
+        print("No configured temperature sensor",file=sys.stderr); return 2
     if not dsn or not vin:
         print("XPENGMATE_DATABASE_URL and XPENG_VIN are required", file=sys.stderr)
         return 2

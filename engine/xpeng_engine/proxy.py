@@ -191,8 +191,12 @@ class ProviderProxy:
                 upstream["ok"] = response.status == 200
                 try:
                     upstream["body"] = await response.json()
+                    body = upstream["body"]
+                    if not isinstance(body,dict) or body.get("ok") is False or body.get("error"):
+                        upstream["ok"] = False
                 except Exception:  # noqa: BLE001
-                    upstream["body"] = (await response.text())[:400]
+                    upstream["ok"] = False
+                    upstream["body"] = "invalid health response"
         except Exception as exc:  # noqa: BLE001
             upstream["error"] = str(exc)
         upstream["latency_ms"] = round((time.monotonic() - started) * 1000, 1)
@@ -204,6 +208,8 @@ class ProviderProxy:
                 "upstream": upstream,
                 "outside_temp": {
                     "entity": getattr(self._outside_temp, "entity_id", None),
+                    "observed_at": getattr(self._outside_temp,"observed_at",None),
+                    "kind": "configured HA weather, not a guaranteed vehicle measurement",
                     "celsius": getattr(self._outside_temp, "celsius", None),
                     "error": getattr(self._outside_temp, "last_error", None),
                 },

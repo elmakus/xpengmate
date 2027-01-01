@@ -153,7 +153,7 @@ services:
       # Home Assistant long-term statistics: historical outside temperature.
       - XPENG_HA_URL=${XPENG_HA_URL:-}
       - XPENG_HA_TOKEN=${XPENG_HA_TOKEN:-}
-      - XPENG_OUTSIDE_TEMP_ENTITY=${XPENG_OUTSIDE_TEMP_ENTITY:-sensor.xpeng_800783_weather_at_vehicle}
+      - XPENG_OUTSIDE_TEMP_ENTITY=${XPENG_OUTSIDE_TEMP_ENTITY:-}
       - TZ=${TZ:-Australia/Sydney}
     volumes:
       - ./data/history:/data
