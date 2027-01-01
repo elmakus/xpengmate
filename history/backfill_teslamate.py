@@ -67,11 +67,12 @@ class Backfill:
         self.usable_kwh = usable_kwh
         self.geocode = geocode
         with self.conn.cursor() as cur:
-            cur.execute("SELECT id FROM cars WHERE vin = %s", (vin,))
-            row = cur.fetchone()
-            if not row:
-                raise SystemExit(f"car {vin} is not in the database")
-            self.car_id = int(row[0])
+            cur.execute("SELECT id FROM cars WHERE upper(vin) = upper(%s) AND trim(%s) <> '' LIMIT 2", (vin, vin))
+            rows = cur.fetchall()
+            if len(rows) != 1:
+                self.conn.close()
+                raise SystemExit("the configured vehicle must match exactly one car")
+            self.car_id = int(rows[0][0])
         self.stats: dict[str, int] = {}
         self._addresses: list[tuple[int, float, float]] = []
         self._geocodes = 0
@@ -598,7 +599,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--vin", default=os.environ.get("XPENG_VIN", ""))
     parser.add_argument("--usable-kwh", default=os.environ.get("XPENG_USABLE_BATTERY_KWH", "87.5"))
     parser.add_argument("--exports-dir", default=os.environ.get("HISTORY_EXPORT_DIR", ""))
-    parser.add_argument("--geocode", action="store_true", help="explicitly permit external address lookup")
+    parser.add_argument("--geocode", action="store_true", default=os.getenv("ENABLE_EXTERNAL_GEOCODING") == "true", help="explicitly permit external address lookup")
     parser.add_argument("--no-geocode", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(

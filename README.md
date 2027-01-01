@@ -310,8 +310,10 @@ already covered — the card says so.
 columns TeslaMate normally derives live: drive/charge rated ranges (from the
 exports, positions or SoC), `charger_phases` so AC/DC is not "everything DC",
 rated range on charge samples (battery capacity/cycles), `cars.efficiency`,
-`positions.drive_id`, and start/end/charge addresses via Nominatim (cached, 1
-req/s, `--no-geocode` to skip). It reads every uploaded zip and is idempotent:
+`positions.drive_id`, and start/end/charge addresses via Nominatim only when explicitly permitted. External geocoding is off by default; set
+`ENABLE_EXTERNAL_GEOCODING=true` on services that may submit coordinates, or pass
+`--geocode` for one backfill. `--no-geocode` overrides this for a backfill. Existing addresses
+and local geofences need no external lookup. It reads every uploaded zip and is idempotent:
 
 ```bash
 docker exec xpengmate_history_1 python backfill_teslamate.py

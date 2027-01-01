@@ -130,6 +130,56 @@ defmodule TeslaMate.LocationsAddressesTest do
   end
 
   describe "find_address/1 " do
+    test "disabled geocoding preserves existing addresses" do
+      Application.put_env(:teslamate, :external_geocoding, false)
+      on_exit(fn -> Application.put_env(:teslamate, :external_geocoding, true) end)
+      existing = address_fixture()
+      assert {:error, :geocoding_disabled} = Locations.find_address(%{latitude: 0, longitude: 0})
+
+      assert {:error, :missing_coordinates} =
+               Locations.find_address(%{latitude: nil, longitude: nil})
+
+      assert :ok = Locations.refresh_addresses("en")
+      assert [^existing] = Repo.all(Address)
+    end
+
+    test "repair fills the missing end without replacing a manually set start" do
+      alias TeslaMate.{Log, Repair}
+      {:ok, car} = Log.create_car(%{eid: 218, vid: 218, vin: "SYNTH218", model: "M3"})
+      {:ok, drive} = Log.start_drive(car)
+
+      {:ok, start} =
+        Log.insert_position(drive, %{date: DateTime.utc_now(), latitude: 0, longitude: 0})
+
+      {:ok, stop} =
+        Log.insert_position(drive, %{
+          date: DateTime.utc_now(),
+          latitude: 52.019687,
+          longitude: 8.526041
+        })
+
+      existing = address_fixture()
+
+      {1, _} =
+        Repo.update_all(from(d in Log.Drive, where: d.id == ^drive.id),
+          set: [
+            start_position_id: start.id,
+            end_position_id: stop.id,
+            start_address_id: existing.id
+          ]
+        )
+
+      Application.put_env(:teslamate, :external_geocoding, false)
+      on_exit(fn -> Application.put_env(:teslamate, :external_geocoding, true) end)
+      assert {:noreply, _} = Repair.handle_cast(:repair, %Repair.State{limit: 10})
+      assert Repo.get!(Log.Drive, drive.id).end_address_id == nil
+      Application.put_env(:teslamate, :external_geocoding, true)
+      assert {:noreply, _} = Repair.handle_cast(:repair, %Repair.State{limit: 10})
+      updated = Repo.get!(Log.Drive, drive.id)
+      assert updated.start_address_id == existing.id
+      assert Repo.get!(Address, updated.end_address_id).city == "Bielefeld"
+    end
+
     test "looks up and creates a new address" do
       assert {:ok, %Address{} = address} =
                Locations.find_address(%{latitude: 52.019596, longitude: 8.526318})

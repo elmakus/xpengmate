@@ -1,3 +1,5 @@
+# Explicit opt-in for suites exercising the local geocoder mock.
+Application.put_env(:teslamate, :external_geocoding, true)
 # ElixirLS Test Explorer starts the full app (it cannot pass --no-start).
 # Tear it down so tests get the same Repo + PubSub tree as `mix test`.
 case Application.stop(:teslamate) do

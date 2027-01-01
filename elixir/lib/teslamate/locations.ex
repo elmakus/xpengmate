@@ -32,7 +32,15 @@ defmodule TeslaMate.Locations do
                _ -> Geocoder
              end)
 
-  def find_address(%{latitude: lat, longitude: lng}) do
+  def external_geocoding?, do: Application.get_env(:teslamate, :external_geocoding, false)
+
+  def find_address(%{latitude: lat, longitude: lng}) when not is_nil(lat) and not is_nil(lng) do
+    if external_geocoding?(), do: lookup_address(lat, lng), else: {:error, :geocoding_disabled}
+  end
+
+  def find_address(_), do: {:error, :missing_coordinates}
+
+  defp lookup_address(lat, lng) do
     %GlobalSettings{language: lang} = Settings.get_global_settings!()
 
     case @geocoder.reverse_lookup(lat, lng, lang) do
@@ -48,6 +56,10 @@ defmodule TeslaMate.Locations do
   end
 
   def refresh_addresses(lang) do
+    if external_geocoding?(), do: refresh_external_addresses(lang), else: :ok
+  end
+
+  defp refresh_external_addresses(lang) do
     Address
     |> Repo.all()
     |> Enum.chunk_every(50)
@@ -78,7 +90,7 @@ defmodule TeslaMate.Locations do
           {:ok, _} = update_address(address, attrs)
 
         {%Address{osm_id: id, osm_type: type} = address, nil} ->
-          case Geocoder.reverse_lookup(address.latitude, address.longitude, lang) do
+          case @geocoder.reverse_lookup(address.latitude, address.longitude, lang) do
             {:ok, %{osm_id: ^id, osm_type: ^type} = attrs} ->
               attrs =
                 Map.take(attrs, [

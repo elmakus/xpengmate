@@ -38,19 +38,26 @@ defmodule TeslaMate.Repair do
 
   @impl true
   def handle_cast(:repair, %State{limit: limit} = state) do
+    if Locations.external_geocoding?(), do: repair_missing(limit)
+    {:noreply, state}
+  end
+
+  defp repair_missing(limit) do
     from(d in Drive,
-      join: sp in assoc(d, :start_position),
-      join: ep in assoc(d, :end_position),
+      left_join: sp in assoc(d, :start_position),
+      left_join: ep in assoc(d, :end_position),
       select: [
         :id,
         :car_id,
         :start_date,
+        :start_address_id,
+        :end_address_id,
         {:start_position, [:id, :latitude, :longitude]},
         {:end_position, [:id, :latitude, :longitude]}
       ],
       where:
-        (is_nil(d.start_address_id) or is_nil(d.end_address_id)) and
-          (not is_nil(d.start_position_id) and not is_nil(d.end_position_id)),
+        (is_nil(d.start_address_id) and not is_nil(sp.latitude) and not is_nil(sp.longitude)) or
+          (is_nil(d.end_address_id) and not is_nil(ep.latitude) and not is_nil(ep.longitude)),
       order_by: [desc: :id],
       preload: [start_position: sp, end_position: ep],
       limit: ^limit
@@ -61,15 +68,13 @@ defmodule TeslaMate.Repair do
     from(c in ChargingProcess,
       join: p in assoc(c, :position),
       select: [:id, :car_id, :start_date, {:position, [:id, :latitude, :longitude]}],
-      where: is_nil(c.address_id) and not is_nil(c.position_id),
+      where: is_nil(c.address_id) and not is_nil(p.latitude) and not is_nil(p.longitude),
       order_by: [desc: :id],
       preload: [position: p],
       limit: ^limit
     )
     |> Repo.all()
     |> repair()
-
-    {:noreply, state}
   end
 
   @impl true
@@ -85,36 +90,44 @@ defmodule TeslaMate.Repair do
 
   # Private
 
-  defp repair([]), do: :ok
-
-  defp repair([entity | rest]) do
-    case entity do
+  defp repair(records) do
+    Enum.each(records, fn
       %Drive{} = drive ->
-        Logger.info("Repairing drive ##{drive.id} ...")
+        if is_nil(drive.start_address_id),
+          do:
+            fill_address(
+              Drive,
+              drive.id,
+              :start_address_id,
+              :start_position_id,
+              drive.start_position
+            )
 
-        drive
-        |> Drive.changeset(%{
-          start_address_id: get_address_id(drive.start_position),
-          end_address_id: get_address_id(drive.end_position)
-        })
-        |> Repo.update()
+        if is_nil(drive.end_address_id),
+          do: fill_address(Drive, drive.id, :end_address_id, :end_position_id, drive.end_position)
 
       %ChargingProcess{} = charge ->
-        Logger.info("Repairing charging process ##{charge.id} ...")
-
-        charge
-        |> ChargingProcess.changeset(%{address_id: get_address_id(charge.position)})
-        |> Repo.update()
-    end
-    |> case do
-      {:error, reason} -> Logger.warning("Failure: #{inspect(reason, pretty: true)}")
-      {:ok, _entity} -> Logger.info("OK")
-    end
-
-    repair(rest)
+        fill_address(ChargingProcess, charge.id, :address_id, :position_id, charge.position)
+    end)
   end
 
-  defp get_address_id(nil), do: nil
+  defp fill_address(
+         module,
+         id,
+         attr,
+         pos_attr,
+         %Position{id: pid, latitude: lat, longitude: lon} = p
+       )
+       when not is_nil(lat) and not is_nil(lon) do
+    if address_id = get_address_id(p) do
+      from(r in module,
+        where: r.id == ^id and field(r, ^pos_attr) == ^pid and is_nil(field(r, ^attr))
+      )
+      |> Repo.update_all(set: [{attr, address_id}])
+    end
+  end
+
+  defp fill_address(_, _, _, _, _), do: :ok
 
   defp get_address_id(%Position{} = position) do
     case :fuse.ask(:addr_fuse, :sync) do
