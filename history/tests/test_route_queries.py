@@ -65,3 +65,18 @@ class RouteQueriesTest(unittest.TestCase):
                         with self.subTest(name=name,expression=expr,case=(g,x,y)):
                             self.assertEqual(db.execute("SELECT "+expr+" FROM (SELECT %s::int latitude,%s::int longitude,%s::int geofence_id,%s::int start_geofence_id,%s::int end_geofence_id) v",(x,y,g,g,g)).fetchone()[0],expected)
             self.assertEqual(counts,[1,6])
+
+    def test_trip_drives_and_addresses_do_not_link_missing_coordinates(self):
+        base=Path(__file__).resolve().parents[2]/"grafana"/"dashboards"
+        with psycopg.connect(os.environ["XPENGMATE_TEST_DSN"]) as db:
+            self.assertEqual(db.execute("SELECT current_database(),inet_server_addr()").fetchone(),("xpengmate_campaign_test",None))
+            for name,panel,aliases in (("drives",2,["start_path","end_path"]),("trip",36,["path"]),("locations",2,["path"])):
+                q=next(p for p in json.loads((base/(name+".json")).read_text())["panels"] if p["id"]==panel)["targets"][0]["rawSql"]
+                for alias in aliases:
+                    # Extract the actual flat CASE or legacy CONCAT at SELECT-list level.
+                    expression=re.search(r"(?is)(case\s+when\s+(?:(?!\bcase\b|\bend\b).)*?concat\('new\?lat='(?:(?!\bend\b).)*?\bend|concat\('new\?lat='[^\n]+?\))\s+as\s+"+alias+r"\b",q).group(1)
+                    expression=re.sub(r"\b(?:start|end)_position\.","",expression)
+                    expression=re.sub(r"\b(?:start|end)_geofence\.id","geofence_id",expression)
+                    for x,y in ((None,None),(0,None),(None,0),(0,0),(-12,42)):
+                        expected=None if x is None or y is None else f"new?lat={x}&lng={y}"
+                        self.assertEqual(db.execute("SELECT "+expression+" FROM (SELECT %s::int latitude,%s::int longitude,NULL::int geofence_id) s",(x,y)).fetchone()[0],expected,(name,alias,x,y))
