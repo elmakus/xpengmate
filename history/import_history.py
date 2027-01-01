@@ -871,16 +871,18 @@ def apply_snapshot(store, source, trips, sessions, positions, tyres, intervals):
             store.prepare()
             prev = store.conn.execute("SELECT manifest FROM xpengmate_snapshot WHERE car_id=%s AND source=%s FOR UPDATE",
                                       (store.car_id, source)).fetchone()
-            if not prev:
-                # An old unscoped key says who the car is, not who supplied its row.
-                # Do not mark incoming values as applied when that row will be skipped.
-                for kind, (track, _) in _SNAPSHOT_TABLES.items():
-                    keys = [store.vin + ":" + token[0] for token in manifest[kind].values()]
-                    if keys and store.conn.execute(
-                        "SELECT 1 FROM xpengmate_import WHERE kind=%s AND source_key=ANY(%s) LIMIT 1",
-                        (track, keys),
-                    ).fetchone():
-                        raise ValueError(f"{kind}: legacy source ownership is unproven")
+            # A tracking row is not the original source projection. Missing
+            # manifest evidence cannot authorize adopting a changed target.
+            previous = prev[0] if prev else {}
+            for kind, (track, _) in _SNAPSHOT_TABLES.items():
+                keys = [prefix + store.vin + ":" + manifest[kind][key][0]
+                        for key in manifest[kind].keys() - previous.get(kind, {}).keys()
+                        for prefix in ("", store.scope)]
+                if keys and store.conn.execute(
+                    "SELECT 1 FROM xpengmate_import WHERE kind=%s AND source_key=ANY(%s) LIMIT 1",
+                    (track, keys),
+                ).fetchone():
+                    raise ValueError(f"{kind}: legacy or missing snapshot ownership is unproven")
             for kind, prior in (prev[0] if prev else {}).items():
                 current = manifest[kind]
                 if prior.keys() - current.keys():
