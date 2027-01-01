@@ -34,8 +34,11 @@ def batches(root):
 def owned_files(directory):
     return [directory / e["name"] for e in _manifest(directory) if e["owns"]]
 
+def legacy_files(root):
+    return sorted(p for p in root.glob("*") if p.suffix.lower()==".zip" and p.is_file() and not p.is_symlink())
+
 def committed_files(root):
-    yield from sorted(p for p in root.glob("*.zip") if p.is_file())
+    yield from legacy_files(root)
     for directory in batches(root):
         yield from owned_files(directory)
 
@@ -88,7 +91,7 @@ def publish(root,stage,entries):
             for existing in _manifest(directory):
                 names[existing["name"]]=existing["sha256"]
                 hashes.add(existing["sha256"])
-        for legacy in root.glob("*.zip"):
+        for legacy in legacy_files(root):
             with legacy.open("rb") as handle:
                 digest=hashlib.file_digest(handle,"sha256").hexdigest()
             names[legacy.name]=digest

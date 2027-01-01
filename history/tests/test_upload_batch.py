@@ -53,6 +53,14 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
             await self.service._export_task
         return r.status
 
+    async def test_uppercase_legacy_name_remains_unique_and_is_discoverable(self):
+        legacy=self.root/"legacy.ZIP"
+        legacy.write_bytes(archive())
+        self.assertEqual(list(server.committed_files(self.root)),[legacy])
+        self.assertEqual(await self.send([("legacy.ZIP",archive("updated"))]),409)
+        self.assertEqual(legacy.read_bytes(),archive())
+        self.assertEqual(self.jobs,[])
+
     async def test_discard_entire_batch_if_last_file_invalid(self):
         self.assertEqual(await self.send([("first.zip",archive()),("second.zip",b"incomplete")]),400)
         self.assertEqual(list(server.committed_files(self.root)),[])
