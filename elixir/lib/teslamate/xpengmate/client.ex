@@ -52,23 +52,12 @@ defmodule TeslaMate.XpengMate.Client do
   streams the raw body rather than base64-wrapping it.
   """
   def upload_exports(files) when is_list(files) and files != [] do
-    boundary = "----xpengmate" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
-    parts =
-      for {name, content} <- files do
-        [
-          "--",
-          boundary,
-          "\r\n",
-          "Content-Disposition: form-data; name=\"files\"; filename=\"",
-          name,
-          "\"\r\n",
-          "Content-Type: application/zip\r\n\r\n",
-          content,
-          "\r\n"
-        ]
-      end
-
-    body = IO.iodata_to_binary([parts, ["--", boundary, "--\r\n"]])
+    # Finch consumes Tesla.Multipart's File.Stream lazily. Never assemble the ZIPs in RAM.
+    body =
+      Enum.reduce(files, Tesla.Multipart.new(), fn %Plug.Upload{filename: name, path: path}, acc ->
+        Tesla.Multipart.add_file(acc, path, name: "files", filename: name,
+          headers: [{"content-type", "application/zip"}])
+      end)
 
     client =
       Tesla.client(
@@ -76,11 +65,14 @@ defmodule TeslaMate.XpengMate.Client do
         {Tesla.Adapter.Finch, name: TeslaMate.HTTP, receive_timeout: 300_000}
       )
 
-    case Tesla.post(client, history_url() <> "/exports", body,
-           headers: [{"content-type", "multipart/form-data; boundary=" <> boundary}]
-         ) do
+    case Tesla.post(client, history_url() <> "/exports", body) do
       {:ok, %Tesla.Env{status: status, body: body}} when status in 200..299 ->
-        {:ok, body}
+        case Jason.decode(body) do
+          {:ok, %{"ok" => true, "started" => started} = receipt} when is_boolean(started) ->
+            {:ok, receipt}
+          _ ->
+            {:error, "Could not confirm the upload receipt"}
+        end
 
       {:ok, %Tesla.Env{status: status, body: body}} ->
         {:error, failure_message(body, status)}
@@ -89,6 +81,8 @@ defmodule TeslaMate.XpengMate.Client do
         Logger.info("XpengMate export upload failed: #{inspect(reason)}")
         {:error, "history service unreachable"}
     end
+  rescue
+    _ in [ArgumentError, File.Error] -> {:error, "Invalid or unreadable export file"}
   end
 
   # -- transport ----------------------------------------------
