@@ -44,6 +44,21 @@ class ReceiptTests(unittest.TestCase):
         self.p=self.root/(uuid4().hex+".zip")
         self.sha=sample(self.p,self.vin)
 
+    def test_changed_published_manifest_never_creates_a_different_receipt(self):
+        import json
+        batch=self.root/"batch-example"; batch.mkdir()
+        path=batch/"original.zip"; path.write_bytes(self.p.read_bytes())
+        (batch/"manifest.json").write_text(json.dumps([dict(name=path.name,owns=True,size=path.stat().st_size,sha256=self.sha)]))
+        new=sample(path,self.vin,1700500000,1700500200)
+        good=self.root/(uuid4().hex+".zip"); accepted=sample(good,self.vin,1700800000,1700800200)
+        result=import_exports(self.dsn,self.vin,80,[path,good])
+        self.assertFalse(result["ok"],result)
+        self.assertEqual([(r["state"],r.get("reason")) for r in result["files"]], [("held","published_batch_changed"),("committed",None)])
+        with psycopg.connect(self.dsn) as c:
+            for key in (self.sha,new):
+                self.assertNotEqual(lookup_receipt(c,self.vin,key)["state"],"committed")
+            self.assertEqual(lookup_receipt(c,self.vin,accepted)["state"],"committed")
+
     def test_every_stage_reads_the_same_snapshot_after_original_is_replaced(self):
         from unittest.mock import patch
         import export_import

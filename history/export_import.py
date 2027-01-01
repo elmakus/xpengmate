@@ -33,7 +33,7 @@ from export_receipts import ATTEMPTS, note_attempt, STAGES, GroupHeld, alias, lo
 from pathlib import Path
 from typing import Any
 
-from export_inbox import MAX_FILE_BYTES, MAX_BATCH_BYTES
+from export_inbox import MAX_FILE_BYTES, MAX_BATCH_BYTES, published_identity
 from history_writer import writer, WriterBusy
 from export_owned import allow_revision, ownership, digest
 from dataclasses import asdict
@@ -604,6 +604,10 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                     raise GroupHeld("source_snapshot_size_limit")
                 hasher.update(chunk)
                 out.write(chunk)
+        expected = published_identity(source)
+        if expected is not None and expected != (size, hasher.hexdigest()):
+            path.unlink()
+            raise GroupHeld("published_batch_changed")
         used += size
         path.chmod(0o400)
         frozen[source] = path, hasher.hexdigest()

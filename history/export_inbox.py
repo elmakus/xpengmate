@@ -31,6 +31,14 @@ def _manifest(directory):
 def batches(root):
     return sorted(p for p in root.glob("batch-*") if p.is_dir() and (p / "manifest.json").is_file())
 
+def published_identity(path):
+    if not path.parent.name.startswith("batch-"):
+        return None
+    entries=[e for e in _manifest(path.parent) if e.get("owns") and e.get("name")==path.name]
+    if len(entries)!=1 or not isinstance(entries[0].get("size"),int) or not isinstance(entries[0].get("sha256"),str):
+        raise ValueError("invalid published manifest")
+    return entries[0]["size"],entries[0]["sha256"]
+
 def owned_files(directory):
     return [directory / e["name"] for e in _manifest(directory) if e["owns"]]
 
