@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from history_writer import writer
-from import_history import Store, apply_snapshot, naive_utc, validated_rows
+from import_history import Store, apply_snapshot, configured_vin, naive_utc, validated_rows
 from xpeng_api import ApiError, XpengDataApi, build_curve
 
 _LOGGER = logging.getLogger("xpengmate.history.api")
@@ -44,13 +44,13 @@ def run(*, conn=None, env=None) -> int:
     dsn = env.get("XPENGMATE_DATABASE_URL", "")
     if not dsn:
         return 2
+    vin = configured_vin(env.get("XPENG_VIN", ""))
     with writer(dsn,conn) as locked:
-        return _run(locked,env)
+        return _run(locked,env,vin)
 
 
-def _run(locked, env) -> int:
+def _run(locked, env, vin) -> int:
     dsn = env.get("XPENGMATE_DATABASE_URL", "")
-    vin = env.get("XPENG_VIN", "")
     base_url = env.get("EVCONDUIT_API_URL", "")
     api_key = env.get("EVCONDUIT_API_KEY", "")
     if not dsn or not vin or not base_url or not api_key:
