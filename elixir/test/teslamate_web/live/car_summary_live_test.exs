@@ -44,6 +44,38 @@ defmodule TeslaMateWeb.CarLive.SummaryTest do
 
   defp now, do: (DateTime.utc_now() |> DateTime.to_unix()) * 1000
 
+  for {mode, unit} <- [{:rated, :mi}, {:ideal, :km}] do
+    @tag :signed_in
+    test "shows only the available selected #{mode} range in #{unit}", %{conn: conn} do
+      check_range_display(conn, unquote(mode), unquote(unit))
+    end
+  end
+
+  defp check_range_display(conn, mode, unit) do
+    {:ok, _} = Settings.update_global_settings(Settings.get_global_settings!(), %{preferred_range: mode, unit_of_length: unit})
+    :ok = start_vehicles([{:ok, online_event(now())}])
+    {:ok, parent, _} = conn |> put_connect_params(%{"baseUrl" => "http://localhost"}) |> live("/")
+    [view] = live_children(parent)
+    [original] = TeslaMate.Vehicles.list()
+    for {rated, ideal, estimated} <- [{10, nil, nil}, {nil, 20, nil}, {nil, nil, 30}, {nil, nil, nil}, {0, 0, 0}] do
+      send(view.pid, %{original | rated_battery_range_km: rated, ideal_battery_range_km: ideal, est_battery_range_km: estimated})
+      html = render(view)
+      selected = if mode == :ideal, do: ideal, else: rated
+
+      for {label, number} <- [{"Range (#{mode})", selected}, {"Range (est.)", estimated}] do
+        if is_nil(number) do
+          refute html =~ label
+        else
+          n = if unit == :mi, do: TeslaMate.Convert.km_to_miles(number, 1), else: number
+          rows = Floki.find(Floki.parse_document!(html), "tr")
+          assert Enum.any?(rows, fn row ->
+            Enum.map(Floki.find(row, "td"), &(Floki.text(&1) |> String.trim())) == [label, "#{n} #{unit}"]
+          end), inspect(Enum.map(rows, &(Floki.text(&1) |> String.trim())))
+        end
+      end
+    end
+  end
+
   describe "suspend" do
     @tag :signed_in
     test "suspends logging", %{conn: conn} do

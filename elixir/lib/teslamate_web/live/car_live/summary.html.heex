@@ -317,7 +317,7 @@
               </td>
             </tr>
           <% end %>
-          <%= unless is_nil(@summary.ideal_battery_range_km) do %>
+          <%= if range = if(@settings.preferred_range == :ideal, do: @summary.ideal_battery_range_km, else: @summary.rated_battery_range_km) do %>
             <tr>
               <td class="has-text-weight-medium">
                 {case @settings.preferred_range do
@@ -326,13 +326,7 @@
                 end}
               </td>
               <td>
-                {range =
-                  case @settings.preferred_range do
-                    :ideal -> @summary.ideal_battery_range_km
-                    :rated -> @summary.rated_battery_range_km
-                  end
-
-                if @settings.unit_of_length == :mi do
+                {if @settings.unit_of_length == :mi do
                   "#{Convert.km_to_miles(range, 1)} mi"
                 else
                   "#{range} km"
