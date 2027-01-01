@@ -185,7 +185,7 @@ async def source_freshness(session: "aiohttp.ClientSession", config: dict[str, A
         elif mode == "api":
             base = config["api_url"].rstrip("/")
             url = (base if base.endswith("/api/v1/xpeng") else base + "/api/v1/xpeng") + "/trips"
-            headers = {"Authorization": "Bearer " + config["api_key"], "User-Agent": "XpengMate/4.4"}
+            headers = {"Authorization": "Bearer " + config["api_key"], "User-Agent": "XpengMate/4.6"}
             params = {"limit": "1000", "vin": vin}
         else:
             return {"mode": mode, "complete": False, "error": "source unconfigured"}

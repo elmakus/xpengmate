@@ -26,7 +26,7 @@ _LOGGER = logging.getLogger("xpengmate.history.xpeng_api")
 
 DEFAULT_BASE = "https://backend.evconduit.com"
 MAX_RETRIES = 4
-USER_AGENT = "XpengMate/4.4 (+https://github.com/xpengtoolkit/xpengmate)"
+USER_AGENT = "XpengMate/4.6 (+https://github.com/xpengtoolkit/xpengmate)"
 
 
 class ApiError(RuntimeError):
