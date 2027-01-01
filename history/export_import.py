@@ -23,6 +23,8 @@ from __future__ import annotations
 from capacity import capacity
 
 import argparse
+import csv
+import sqlite3
 import datetime as dt
 import hashlib
 import json
@@ -651,6 +653,9 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                     if state in ("committed","pending_correction"):
                         outcome(sha,"duplicate"); result["duplicates"]+=1
                         continue
+                    if state in ("unverified","legacy_unverified"):
+                        outcome(sha,state)
+                        continue
                     if state not in ("unknown","failed","held"):
                         raise GroupHeld(state)
                     if sha in inputs:
@@ -661,11 +666,13 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                     if data.timer_start is None or data.timer_end is None:
                         raise GroupHeld("missing_coverage")
                     inputs[sha]={"sha":sha,"path":str(path),"aliases":[path.name],"lo":data.timer_start,
-                                 "hi":data.timer_end,"charge_edges":[data.first_charge_odo,data.last_charge_odo],"old":False}
+                                 "hi":data.timer_end,"moving_edges":[data.first_moving_odo,data.last_moving_odo],"charge_edges":[data.first_charge_odo,data.last_charge_odo],"old":False}
                 except GroupHeld as exc:
                     outcome(sha,"held",str(exc))
-                except (ValueError,OSError,zipfile.BadZipFile):
+                except (ValueError,OSError,csv.Error,RuntimeError,zipfile.BadZipFile):
                     outcome(sha,"held","unverified_input")
+                except sqlite3.Error:
+                    outcome(sha,"failed","staging_failed")
             if not inputs:
                 return check_duplicates()
             retained_by_sha={}
@@ -681,6 +688,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                     return result
                 lo,hi=(proof or {}).get("coverage",[lo,hi])
                 entries.append({"sha":sha,"lo":lo,"hi":hi,"old":True,"proof":proof or {},
+                                "moving_edges":(proof or {}).get("moving_edges", [None,None]),
                                 "charge_edges":(proof or {}).get("charge_edges", [None,None])})
             for group in overlapping_groups(entries):
                 fresh=[i for i in group if not i["old"]]
@@ -764,7 +772,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                             data=parts[item["path"]]
                             proof={"version":1,"odometer_provenance":"tracked","stages":list(STAGES),"coverage":[item["lo"],item["hi"]],
                                    "aliases":sorted(set(item["aliases"])-{Path(item["path"]).name}),
-                                   "inputs":constituent_shas,"targets":targets,"charge_edges":item["charge_edges"],
+                                   "inputs":constituent_shas,"targets":targets,"charge_edges":item["charge_edges"],"moving_edges":item["moving_edges"],
                                    "rows":{"drives":len(merged.drives),"charges":len(merged.charges)}}
                             imp.record_file(data,item["sha"],os.path.getsize(item["path"]),proof)
                     for item in fresh:
@@ -774,7 +782,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                     pending(old,fresh)
                     for item in fresh:
                         outcome(item["sha"],"held",str(exc))
-                except (ValueError, OSError, RuntimeError, psycopg.Error):
+                except (ValueError, OSError, RuntimeError, csv.Error, sqlite3.Error, zipfile.BadZipFile, psycopg.Error):
                     if locked.closed:
                         raise
                     pending(old,fresh)

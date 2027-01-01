@@ -151,6 +151,12 @@ def as_int(value: Any) -> int | None:
     return None if number is None else int(number)
 
 
+def _enum_code(value: Any) -> int | None:
+    """Telemetry measures can be rounded; an enum is an exact wire code."""
+    number = as_float(value)
+    return int(number) if number is not None and number.is_integer() else None
+
+
 #: The ``charge_state`` fields TeslaMate stores as integers (``Log.Charge``
 #: casts them to ``:integer`` and Ecto rejects a float with "is invalid", which
 #: rejects the whole charge sample). Tesla's API sends whole numbers; XPENG
@@ -285,10 +291,10 @@ def shift_state(raw: Any) -> str | None:
     from this payload is reported as ``D``: a missing field must not end a
     drive TeslaMate is recording. Parked likewise falls back to ``P``.
     """
-    code = as_int(dig(raw, "instant", "drive", "shift_state"))
+    code = _enum_code(dig(raw, "instant", "drive", "shift_state"))
     if code in SHIFT_STATES:
         return SHIFT_STATES[code]
-    mode = as_int(dig(raw, "instant", "ext", "vehicleMode"))
+    mode = _enum_code(dig(raw, "instant", "ext", "vehicleMode"))
     if mode == VEHICLE_MODE_DRIVING:
         return "D"
     if mode == 0:
@@ -299,7 +305,7 @@ def shift_state(raw: Any) -> str | None:
 def is_driving(raw: Any) -> bool:
     """Is the car being driven? Used for the online/asleep decision."""
     return shift_state(raw) in ("D", "R", "N") or (
-        as_int(dig(raw, "instant", "ext", "vehicleMode")) == VEHICLE_MODE_DRIVING
+        _enum_code(dig(raw, "instant", "ext", "vehicleMode")) == VEHICLE_MODE_DRIVING
     )
 
 
@@ -310,9 +316,9 @@ def charge_power_kw(raw: Any) -> float | None:
 
 def is_charging(raw: Any) -> bool:
     """Port power is fallback evidence only when no source state was reported."""
-    code = as_int(charge_section(raw).get("charging_state"))
-    if code is not None:
-        return code == CHARGING_STATE_CHARGING
+    raw_code = charge_section(raw).get("charging_state")
+    if raw_code is not None:
+        return _enum_code(raw_code) == CHARGING_STATE_CHARGING
     power = charge_power_kw(raw)
     return power is not None and power > CHARGING_POWER_FLOOR_KW
 
@@ -327,8 +333,10 @@ def tesla_charging_state(raw: Any) -> str | None:
     ``Stopped``; only an absent cable becomes ``Disconnected``.
     """
     charge = charge_section(raw)
-    code = as_int(charge.get("charging_state"))
+    code = _enum_code(charge.get("charging_state"))
     if code is None:
+        if charge.get("charging_state") is not None:
+            return None
         # No charge snapshot at all. Power is the one other piece of evidence.
         power = charge_power_kw(raw)
         if power is not None and power > CHARGING_POWER_FLOOR_KW:

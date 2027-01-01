@@ -170,6 +170,22 @@ class SnapshotDBTest(unittest.TestCase):
             self.apply([dict(self.trip,distance_km=11)])
         self.assertEqual(self.rows(),manual)
 
+    def test_missing_snapshot_token_cannot_adopt_an_existing_scoped_record(self):
+        self.apply([self.trip])
+        before=self.rows()
+        for clear in ("manifest = manifest - 'trips'", None):
+            with self.subTest(partial=clear is not None):
+                with psycopg.connect(self.dsn) as conn:
+                    cond=" WHERE car_id=%s AND source='api'"
+                    sql=("UPDATE xpengmate_snapshot SET "+clear if clear else "DELETE FROM xpengmate_snapshot")+cond
+                    conn.execute(sql,(self.store.car_id,))
+                with self.assertRaisesRegex(ValueError,"ownership"):
+                    self.apply([dict(self.trip,distance_km=28)])
+                self.assertEqual(self.rows(),before)
+                with psycopg.connect(self.dsn) as conn:
+                    rem=conn.execute("SELECT manifest FROM xpengmate_snapshot"+cond,(self.store.car_id,)).fetchone()
+                    self.assertFalse(rem and rem[0].get("trips"))
+
     def test_unattributed_legacy_or_lost_receipt_cannot_advance_manifest(self):
         self.apply([self.trip])
         before=self.rows()

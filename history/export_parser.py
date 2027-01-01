@@ -411,6 +411,8 @@ class ExportData:
     timer_end: int | None = None
     samples: int = 0
     # Stationary odometer observed with positive charging power at the exact file edges.
+    first_moving_odo: float | None = None
+    last_moving_odo: float | None = None
     first_charge_odo: float | None = None
     last_charge_odo: float | None = None
     conflicts: dict = field(default_factory=dict)
@@ -503,8 +505,14 @@ def _segment(zip_path: str, samples) -> ExportData:
             speed == 0 and charge_power is not None and charge_power > CHARGE_POWER_FLOOR_KW
             and not any(key in disputed for key in ("speed","odometer","charge_power"))
         ) else None
+        # Use only unambiguous positive motion and its observed odometer, never elapsed silence.
+        moving_odo = odometer if (speed is not None and speed > DRIVE_SPEED_FLOOR_KMH
+            and not any(k in disputed for k in ("speed","odometer","gear","charge_power"))
+            and not (charge_power is not None and charge_power > CHARGE_POWER_FLOOR_KW)) else None
         if timer == data.timer_start:
+            data.first_moving_odo = moving_odo
             data.first_charge_odo = edge_odo
+        data.last_moving_odo = moving_odo
         data.last_charge_odo = edge_odo
         power_kw = None
         if volt is not None and amp is not None:

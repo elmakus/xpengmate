@@ -77,6 +77,35 @@ class ReceiptTests(unittest.TestCase):
         with psycopg.connect(self.dsn) as c:
             self.assertEqual(lookup_receipt(c,self.vin,self.sha)["state"],"committed")
             self.assertEqual(c.execute("SELECT timer_start,timer_end FROM xpengmate_export_imports WHERE sha256=%s",(self.sha,)).fetchone(),(1700000000,1700000200))
+    def test_consecutive_moving_fragments_form_one_drive_in_both_delivery_orders(self):
+        for reverse in (False,True):
+            vin="SYNTH-"+uuid4().hex[:9].upper()
+            a,b=(self.root/(uuid4().hex+".zip") for _ in range(2))
+            t=1700100000
+            sample(a,vin,t,t+39);sample(b,vin,t+40,t+80)
+            first,second=(b,a) if reverse else (a,b)
+            self.assertTrue(import_exports(self.dsn,vin,80,[first])["ok"])
+            self.assertTrue(import_exports(self.dsn,vin,80,[second],retained=[a,b])["ok"])
+            with psycopg.connect(self.dsn) as c:
+                self.assertEqual(c.execute("""SELECT count(*), max(extract(epoch from (end_date-start_date)))
+                    FROM drives d JOIN cars c ON c.id=d.car_id WHERE vin=%s""",(vin,)).fetchone(),(1,80))
+
+    def test_legacy_receipt_returns_terminal_reason_and_does_not_claim_retry(self):
+        self.assertTrue(import_exports(self.dsn,self.vin,80,[self.p])["ok"])
+        with psycopg.connect(self.dsn) as c:
+            c.execute("UPDATE xpengmate_export_imports SET verification=NULL WHERE sha256=%s",(self.sha,))
+        r=import_exports(self.dsn,self.vin,80,[self.p])
+        self.assertFalse(r["ok"]);self.assertEqual([(x["state"],x["retry"]) for x in r["files"]],[("legacy_unverified",False)])
+
+    def test_overlarge_csv_field_is_isolated_to_its_archive(self):
+        import csv
+        bad=self.root/(uuid4().hex+".zip")
+        with ZipFile(bad,"w") as z:
+            z.writestr("driving_operation_di.csv","timer,vin,esp_vehspd\n1000,"+self.vin+","+"9"*(csv.field_size_limit()+1)+"\n")
+        expected=hashlib.sha256(bad.read_bytes()).hexdigest()
+        r=import_exports(self.dsn,self.vin,80,[bad,self.p])
+        self.assertFalse(r["ok"]);self.assertEqual({f["sha256"]:f["state"] for f in r["files"]},{expected:"held",self.sha:"committed"})
+
     def test_writer_retains_session_lock_across_commits_and_death_releases_it(self):
         ctx=multiprocessing.get_context("spawn")
         a,b=ctx.Pipe();p=ctx.Process(target=worker_lock,args=(self.dsn,b));p.start()
