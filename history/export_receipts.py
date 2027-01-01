@@ -60,9 +60,14 @@ def overlapping_groups(entries):
         lo = following[0]["lo"]
         if group:
             hi = max(i["hi"] for i in group)
-            edges = {i.get("charge_edges", (None, None))[1] for i in group if i["hi"] == hi}
-            edges.update(i.get("charge_edges", (None, None))[0] for i in following if i["lo"] == lo)
-            if lo-hi != 1 or None in edges or len(edges) != 1:
+            # One-second continuous archive acquisition, independently proved
+            # on both sides: agreement on stationary charging OR moving odometer.
+            # An absent edge (including a legacy receipt) proves nothing.
+            def continuous(field):
+                edges = {i.get(field, (None, None))[1] for i in group if i["hi"] == hi}
+                edges.update(i.get(field, (None, None))[0] for i in following if i["lo"] == lo)
+                return None not in edges and len(edges) == 1
+            if lo-hi != 1 or not (continuous("charge_edges") or continuous("moving_edges")):
                 yield group
                 group = []
         group.extend(following)
