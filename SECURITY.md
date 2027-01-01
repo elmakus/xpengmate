@@ -1,14 +1,5 @@
-# Security Policy
+# Security and private reports
 
-## Security Model
+XPengMate’s main web interface has no built-in user login. Restrict it to a trusted private network; when remote access is needed, use an authenticated private connection or a protected TLS gateway. Do not publish the web app, PostgreSQL, broker or provider/settings endpoints directly. Network boundaries do not replace the existing internal API authentication. Keep deployment credentials and data backups private.
 
-TeslaMate has no built-in authentication; it must be run behind network-level protection
-(such as a VPN, Cloudflare Tunnel, Tailscale, Zero Tier and a reverse proxy for portless access
-that enforces authentication), as clearly stated in the docs. The network is the trust boundary.
-
-Therefore, reports that any endpoint is reachable without authentication, or that an
-exposed port is accessible, are expected behavior and out of scope.
-
-## Reporting a Vulnerability
-
-For reporting a security vulnerability, please contact `security AT teslamate DOT org`.
+Please report XPengMate-specific security concerns privately to the maintainers of the XPengMate repository using a private reporting channel where available. Do not put credentials, tokens, real VINs, coordinates, routes, ZIP files or unredacted request logs in a public issue. TeslaMate’s own security policy applies to TeslaMate, not automatically to this fork.

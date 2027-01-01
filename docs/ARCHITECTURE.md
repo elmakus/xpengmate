@@ -116,12 +116,12 @@ own schema. It is honest about what it does not know:
 * **States** are derived from observed coverage: online while the logger or an
   event says the car was up, asleep across the gaps. `offline` is never invented.
 
-### The one schema concession
+### Fork schema and port migrations
 
 `charging_processes.position_id` is `NOT NULL` in upstream TeslaMate because its
 live logger always has the position a charge started at. A historical charge from
 an export has no coordinates, so the importer drops that `NOT NULL` rather than
-fabricating a latitude and longitude. Everything else keeps upstream's shape.
+fabricating a latitude and longitude. The fork also tracks source receipt/ownership and coverage. See the [4.6 migration guide](UPGRADE_4_6.md) for the three appended migrations and rollback restrictions.
 
 ## The settings API and the history service
 
@@ -177,8 +177,7 @@ There are two read paths over that one rule:
   label, and a current-setup stat.
 
 Distance, energy and consumption are converted to the owner's units in both, and
-the energy is the same range-drop-times-efficiency estimate the Efficiency
-dashboard uses.
+a setup comparison based on range loss is an estimate, not a pack meter. The Efficiency dashboard withholds standardized-range estimates when their provenance is unknown.
 
 ## Ask assistant
 

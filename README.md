@@ -19,7 +19,9 @@ the Tesla data path with an XPENG one:
   merged, deduplicated and enriched into the history, so an owner with no
   EVConduit account still gets historical drives and charging sessions.
 
-Nothing about the car is invented: a field XPENG does not report is stored as
+See the [4.6 upgrade, data definitions and recovery checklist](docs/UPGRADE_4_6.md).
+
+For unsupported readings the contract is: a field XPENG does not report is stored as
 `NULL`, not as zero, and the UI says so.
 
 ![XpengMate Home dashboard](docs/screenshots/grafana-home.png)
@@ -294,10 +296,11 @@ normal workflow. The app parses the three 1 Hz datasets and merges windows:
 * drives (speed-integrated distance, odometer, SoC bounds, peak power), charging
   sessions (energy at the wall and into the pack, SoC/range bounds), hourly tyre
   pressures and online/asleep spans;
-* two records that overlap → the longer wins; two halves cut at a window edge →
-  stitched with distance/energy summed; nothing is double counted;
-* records already covered by richer sources (live logger/EVConduit) are skipped;
-* export SoC/odometer/range is joined onto existing GPS positions;
+* overlapping archives are ordered and deduplicated by acquisition time and content;
+* only a provably compatible, closed session may be enriched in place; ambiguous
+  overlaps stay visible for review, and a communication gap alone is not a stop;
+* source-backed SoC/odometer/range can enrich existing observations without
+  creating GPS coordinates or replacing a manual charge invoice;
 * files are remembered by content hash, so re-uploading is a no-op.
 
 Deliberately **not** imported: positions. The export has no coordinates, and the
@@ -307,11 +310,10 @@ already covered — the card says so.
 ## Filling TeslaMate's derived columns
 
 `history/backfill_teslamate.py` (run inside the history container) completes the
-columns TeslaMate normally derives live: drive/charge rated ranges (from the
-exports, positions or SoC), `charger_phases` so AC/DC is not "everything DC",
-rated range on charge samples (battery capacity/cycles), `cars.efficiency`,
-`positions.drive_id`, and start/end/charge addresses via Nominatim only when explicitly permitted. External geocoding is off by default; set
-`ENABLE_EXTERNAL_GEOCODING=true` on services that may submit coordinates, or pass
+existing drive and charge summaries using available source values and links
+eligible positions to the correct session. It does not manufacture rated range
+from a dynamic estimate, guess charger phases, or invent a battery size.
+Address lookups are off by default; set `ENABLE_EXTERNAL_GEOCODING=true` on services that may submit coordinates, or pass
 `--geocode` for one backfill. `--no-geocode` overrides this for a backfill. Existing addresses
 and local geofences need no external lookup. To use a private Nominatim server, set
 `NOMINATIM_API_HOST` to its HTTP(S) origin in each service. An unset or blank value
@@ -322,9 +324,6 @@ share a request-rate limiter: schedule opt-in backfills separately. It reads eve
 ```bash
 docker exec xpengmate_history_1 python backfill_teslamate.py
 ```
-
-It also clamps ranges to the pack's physical full range at each SoC, so the
-energy, battery-health and capacity panels stay consistent.
 
 ## Outside temperature
 
@@ -344,61 +343,32 @@ TeslaMate's dashboards, rebranded and extended:
 * **Home** dashboard: the supplied XPENG line-up photo with the XpengMate
   wordmark, `XPENG · drives, charges, battery and GPS history` tagline and a
   *"A fork of TeslaMate"* credit, beside the dashboard list.
-* **Energy** in kWh/100km: net = drive range delta × efficiency; gross = net ×
-  the measured charging-loss factor (so gross is at or above net).
+* **Energy and efficiency**: charger input and net pack energy are separate.
+  Standardized-range estimates are withheld if the range provenance is unknown.
+  Recorded distances and costs can still be shown.
 * **Setups**: consumption compared between the recorded setup periods — tyres,
   trailer, roof box, load — against the *Not recorded* baseline. A drive is
   attributed to the newest setup of each aspect covering its local calendar
   day, so the same drive can appear under tyres and under towing. A
   current-setup stat and a consumption-over-time chart split by tyre label make
   a change easy to see.
-* **Battery Health**: pack is *91 kWh gross / 87.5 kWh usable* (3.5 kWh buffer).
-  "Usable (new)" is pinned to 87.5; "Usable (now)" is
-  `Σ charge energy into pack ÷ Σ SOC increase` over recent sessions with a ≥5%
-  rise — independent of the car's optimistic range estimate.
-* **Charges** shows the AC/DC split from `charger_phases` (86 AC / 19 DC on the
-  reference car). The EVConduit import writes the phase itself (AC = 1, DC =
-  NULL) and every sync runs the derived-column backfill afterwards, so the split
-  survives re-imports instead of degrading to "everything DC" and the **Locations** page groups drives by geocoded address
-  (2 states, 12 cities, Sydney/Taree/Forster/Gold Coast…).
-* The **Firmware** stat reads the latest `updates` version with the `XOS `
-  prefix stripped (currently `5.9.5.8909`), so a source change cannot look like
-  two updates for one firmware.
+* **Battery Health** uses an optional per-car usable-capacity reference and
+  measured pack energy/SOC evidence, not a hardcoded pack size. Unknown means
+  insufficient evidence, not failed battery health.
+* **Charges** distinguishes explicit AC/DC evidence from unknown hardware.
+  **Locations** reports eligible GPS, geofences and addresses, not an inferred
+  home location for an unlocated charge.
+* **Firmware** shows the latest recorded version for the selected car. It is
+  not a statement of the version currently available from XPENG.
 
-## Verification status
+## Verification and limits
 
-Measured on the reference car (XPENG G6 RWD, VIN `…800783`):
-
-| Check | Result |
-|---|---|
-| Engine provider contract (token, products, vehicle_data, websocket) | offline test suite passes |
-| Live logging through the xpengtoolkit 0.6.16 provider relay | upstream healthy, stream connected, positions written |
-| Parked-car sleep detection | relay reports `asleep` from `polling_status: silent`; TeslaMate logs `Start / :asleep`, state row written; wakes on `Active` or on odometer/battery movement (the passive cloud polls that continue through a drive) |
-| Sign-in through the engine | `Starting logger for 'XPENG 800783'`, `Real online detected` |
-| History imported (EVConduit, 2026-08-13 → 2026-10-17) | 343 drives, 25,995 positions, 104 charges, 22,957 charge samples, 645 states |
-| Export enrichment (positions with SoC/odometer/range) | ~93% of imported positions |
-| Derived columns backfill | 328 drives with rated ranges, 85 AC / 19 DC sessions, 1.65 MWh net energy |
-| Locations | 2 states (NSW 95 + QLD 4), 12 cities, top destinations populated |
-| Battery health | new 87.5 kWh, now ≈85.7 kWh (~98%), AC/DC pie |
-| Efficiency | net 19.3, gross 20.4, rated 16.6 kWh/100km |
-| Outside temperature | relay answers 19.0 °C from `sensor.xpeng_800783_weather_at_vehicle` |
-| Firmware | 5.9.5.8909 (single update row) |
-| Live path end to end (`XPENG_SIMULATE` replay) | 292 km drive opened/closed, charge opened, 1,279 positions |
-| Native XPENG cloud source | built and unit-tested; needs a dedicated account's credentials |
-
-## What is approximate
-
-These follow from what XPENG exposes, not from how the fork is wired:
-
-* **Live charge energy** is estimated from battery percentage × usable capacity;
-  XPENG does not publish a session's kWh.
-* **Outside temperature** without a configured sensor is the weather at the car,
-  not an ambient sensor reading.
-* **Drive power** is `0` while driving (XPENG does not expose motor power to the
-  integration); charging power is real.
-* **Elevation, ascent, descent** are unavailable live and in exports.
-* **AC vs DC** is inferred from charger phases/peak power.
-* **Battery capacity** is a computed estimate (± few kWh), not a BMS reading.
+Historical reference-car measurements from older versions are not evidence
+for a new deployment. Test the fork on a separate clone as described in the
+[upgrade guide](docs/UPGRADE_4_6.md). Neither the ZIP importer nor a green
+collector heartbeat supplies missing GPS, measured charger kWh or a current
+vehicle state by itself. A configured weather sensor can represent the weather
+at the car rather than an onboard ambient measurement.
 
 ## Repository layout
 
