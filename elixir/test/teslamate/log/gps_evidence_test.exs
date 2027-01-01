@@ -30,7 +30,7 @@ defmodule TeslaMate.Log.GpsEvidenceTest do
                latitude: nil,
                longitude: nil,
                battery_level: 50
-             })
+             }, t)
 
     assert is_nil(cp.position_id)
     assert is_nil(cp.address_id) and is_nil(cp.geofence_id)
@@ -69,11 +69,11 @@ defmodule TeslaMate.Log.GpsEvidenceTest do
     {:ok, drive} = Log.start_drive(car)
     {:ok, start_fix} = Log.insert_position(drive, row)
     assert start_fix.id == before_drive.id and start_fix.drive_id == drive.id
-    {:ok, unrelated} = Log.start_charging_process(car, row, lookup_address: false)
+    {:ok, unrelated} = Log.start_charging_process(car, row, row.date, lookup_address: false)
     assert is_nil(unrelated.position_id)
     next = %{row | date: DateTime.add(t, 60), gps_as_of: DateTime.add(t, 60)}
     {:ok, before_charge} = Log.insert_position(car, next)
-    {:ok, charge} = Log.start_charging_process(car, next, lookup_address: false)
+    {:ok, charge} = Log.start_charging_process(car, next, next.date, lookup_address: false)
     assert charge.position_id == before_charge.id
     assert Repo.aggregate(Log.Position, :count) == 2
   end

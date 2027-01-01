@@ -1956,7 +1956,7 @@ defmodule TeslaMate.ImportTest do
 
   defp open_charging_process(car, [first | _] = dates) do
     {:ok, cproc} =
-      Log.start_charging_process(car, %{date: first, latitude: 52.0, longitude: 13.0},
+      Log.start_charging_process(car, %{date: first, gps_as_of: first, latitude: 52.0, longitude: 13.0}, first,
         lookup_address: false
       )
 

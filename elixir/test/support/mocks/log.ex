@@ -38,7 +38,7 @@ defmodule LogMock do
     GenServer.call(name, {:insert_missed_update, car, vsn, opts})
   end
 
-  def start_charging_process(name, car, position_attrs, opts \\ []) do
+  def start_charging_process(name, car, position_attrs, %DateTime{}, opts) do
     GenServer.call(name, {:start_charging_process, car, position_attrs, opts})
   end
 

@@ -1331,23 +1331,24 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
     offline_min = DateTime.diff(offline_end, offline_start, :second) / 60
 
-    has_gained_range? =
-      nil not in [now.charge_state.ideal_battery_range, last.charge_state.ideal_battery_range] and
-        now.charge_state.ideal_battery_range - last.charge_state.ideal_battery_range > 5
+    # This legacy inference is for independently reported standardized range
+    # and charge clocks. An XPeng dynamic range or SOC rise is not evidence.
+    inferred = inferred_charge_interval(last, now, data.newest_drive_position, offline_min)
 
     Logger.info("Vehicle came back online after #{round(offline_min)} min", car_id: data.car.id)
 
     cond do
-      has_gained_range? and offline_min >= 5 ->
+      not is_nil(inferred) ->
         unless is_nil(drv), do: timeout_drive(drv, data)
+
+        {first, position} = inferred
 
         {:ok, %Log.ChargingProcess{charge_energy_added: added}} =
           Repo.transaction(fn ->
-            {:ok, cproc} =
-              open_charge(data, create_position(last, data))
+            {:ok, cproc} = open_charge(data, position, first)
 
-            :ok = insert_charge(cproc, put_charge_defaults(last), data)
-            :ok = insert_charge(cproc, put_charge_defaults(now), data)
+            :ok = insert_charge(cproc, first, data)
+            :ok = insert_charge(cproc, now, data)
             {:ok, cproc} = finish_session(data, cproc, :complete_charging_process, [])
 
             cproc
@@ -1358,7 +1359,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         {:next_state, :start, reset_activity(%{data | last_used: data.deps.clock.utc_now()}),
          {:next_event, :internal, {:update, {:online, now}}}}
 
-      not has_gained_range? and offline_min >= @drive_timeout_min ->
+      offline_min >= @drive_timeout_min ->
         unless is_nil(drv), do: timeout_drive(drv, data)
 
         {:next_state, :start, reset_activity(%{data | last_used: data.deps.clock.utc_now()}),
@@ -2108,11 +2109,12 @@ defmodule TeslaMate.Vehicles.Vehicle do
     open_session(data, Log.Drive, fn -> call(data.deps.log, :start_drive, [data.car, date]) end)
   end
 
-  defp open_charge(data, position) do
+  defp open_charge(data, position, first_charge) do
     open_session(data, Log.ChargingProcess, fn ->
       call(data.deps.log, :start_charging_process, [
         data.car,
         position,
+        parse_timestamp(first_charge.charge_state.timestamp),
         [lookup_address: !data.import?]
       ])
     end)
@@ -2245,7 +2247,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         {:ok, cproc} =
           Repo.transaction(fn ->
             {:ok, cproc} =
-              open_charge(data, position)
+              open_charge(data, position, vehicle)
 
             :ok = insert_charge(cproc, vehicle, data)
 
@@ -2404,20 +2406,22 @@ defmodule TeslaMate.Vehicles.Vehicle do
     }
   end
 
-  defp put_charge_defaults(vehicle) do
-    charge_state =
-      vehicle.charge_state
-      |> Map.update!(:charge_energy_added, fn
-        nil -> 0
-        val -> val
-      end)
-      |> Map.update!(:charger_power, fn
-        nil -> 0
-        val -> val
-      end)
+  defp inferred_charge_interval(
+         %Vehicle{charge_state: %Charge{ideal_battery_range: a, timestamp: first_ts}} = first,
+         %Vehicle{charge_state: %Charge{ideal_battery_range: b, timestamp: last_ts}},
+         %Log.Position{date: position_date} = position,
+         offline_min
+       )
+       when is_number(a) and is_number(b) and b - a > 5 and offline_min >= 5 and
+              is_integer(first_ts) and is_integer(last_ts) do
+    bounded = max(first_ts, DateTime.to_unix(position_date, :millisecond))
 
-    Map.put(vehicle, :charge_state, charge_state)
+    if bounded < last_ts do
+      {%{first | charge_state: %{first.charge_state | timestamp: bounded}}, position}
+    end
   end
+
+  defp inferred_charge_interval(_first, _last, _position, _offline_min), do: nil
 
   defp synchronize_updates(%Vehicle{vehicle_state: vehicle_state}, %Data{car: car} = data) do
     case vehicle_state do

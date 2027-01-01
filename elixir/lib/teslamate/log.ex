@@ -581,91 +581,113 @@ defmodule TeslaMate.Log do
     |> Repo.update()
   end
 
-  def start_charging_process(car, position, opts \\ [])
+  # charge_date belongs to the charge channel, independently of the position
+  # timestamp. A committed row is a candidate, not proof of contemporaneous GPS.
+  def start_charging_process(car, position, charge_date, opts \\ [])
 
-  # A transition from driving to charging is a single observation. Reuse
-  # only the actual stored position on the same car. A discarded very short
-  # drive may already have released its endpoint; do not invent a fix.
-  def start_charging_process(%Car{id: id}, %Position{car_id: id, id: pos_id, date: date}, opts)
-      when is_integer(pos_id) do
-    case Repo.one(
-           from p in Position, where: p.id == ^pos_id and p.car_id == ^id, lock: "FOR SHARE"
-         ) do
-      %Position{} = pos ->
-        attrs = Map.take(pos, [:date, :latitude, :longitude, :gps_as_of])
-        start_charge(id, attrs, opts, pos.id)
+  def start_charging_process(%Car{id: id}, %Position{id: pos_id}, charge_date, opts) do
+    Repo.transaction(fn ->
+      lock_charge_car(id)
 
-      nil ->
-        start_charge(id, %{date: date, latitude: nil, longitude: nil}, opts, nil)
-    end
-  end
-
-  def start_charging_process(%Car{id: id}, %{latitude: _, longitude: _} = attrs, opts)
-      when not is_struct(attrs) do
-    if match?(%DateTime{}, Map.get(attrs, :gps_as_of)) do
-      Repo.transaction(fn ->
-        Repo.one!(from c in Car, where: c.id == ^id, select: c.id, lock: "FOR UPDATE")
-        existing = newest_fix(id, attrs.gps_as_of)
-        same = same_standalone_fix?(existing, attrs)
-        attrs = if existing && !same, do: %{attrs | latitude: nil, longitude: nil}, else: attrs
-
-        case start_charge(id, attrs, opts, if(same, do: existing.id)) do
-          {:ok, charge} -> charge
-          {:error, err} -> Repo.rollback(err)
+      position =
+        if is_integer(pos_id) do
+          Repo.one(from p in Position, where: p.id == ^pos_id and p.car_id == ^id, lock: "FOR SHARE")
         end
-      end)
-    else
-      start_charge(id, attrs, opts, nil)
-    end
+
+      accepted = if timely_charge_fix?(position, charge_date), do: position
+      save_charge!(id, charge_date, accepted, opts)
+    end)
   end
 
-  defp start_charge(id, attrs, opts, existing_id) do
-    lookup_address = Keyword.get(opts, :lookup_address, true)
+  def start_charging_process(%Car{id: id} = car, attrs, charge_date, opts)
+      when is_map(attrs) and not is_struct(attrs) do
+    Repo.transaction(fn ->
+      lock_charge_car(id)
 
-    timely =
-      case Map.get(attrs, :gps_as_of) do
-        %DateTime{} = fix ->
-          DateTime.truncate(attrs.date, :second) == DateTime.truncate(fix, :second)
+      previous = if is_integer(id) and match?(%DateTime{}, attrs[:gps_as_of]), do: newest_fix(id, attrs.gps_as_of)
+      accepted =
+        if timely_charge_fix?(attrs, charge_date) do
+          case previous do
+            nil -> insert_charge_position!(car, attrs)
+            previous -> if same_standalone_fix?(previous, attrs), do: previous
+          end
+        end
 
-        nil ->
-          true
+      # A drive-to-charge handoff uses the stored-row clause above. For a new
+      # poll whose fix is ineligible retain its other readings once, unlinked.
+      if is_nil(accepted) and measured_position?(attrs) and not stored_observation?(previous, attrs) do
+        insert_charge_position!(car, Map.merge(attrs, %{latitude: nil, longitude: nil, elevation: nil, gps_as_of: nil}))
       end
 
-    has_fix = timely and not is_nil(attrs.latitude) and not is_nil(attrs.longitude)
-    position = if has_fix, do: Map.put(attrs, :car_id, id)
+      save_charge!(id, charge_date, accepted, opts)
+    end)
+  end
 
+  defp lock_charge_car(id) when is_integer(id),
+    do: Repo.one!(from c in Car, where: c.id == ^id, select: c.id, lock: "FOR UPDATE")
+
+  defp lock_charge_car(nil), do: :ok
+
+  # An immediately preceding standalone or drive write may already hold
+  # this exact acquisition even if it is ineligible as a charge endpoint.
+  defp stored_observation?(%Position{} = pos, attrs) do
+    Enum.all?(attrs, fn {key, value} ->
+      case Map.fetch(pos, key) do
+        {:ok, %Decimal{} = old} when not is_nil(value) ->
+          case Decimal.cast(value) do
+            {:ok, new} -> Decimal.equal?(old, new)
+            :error -> false
+          end
+
+        {:ok, old} -> old == value
+        :error -> false
+      end
+    end)
+  end
+
+  defp stored_observation?(_, _), do: false
+
+  defp measured_position?(attrs) do
+    not is_nil(Map.get(attrs, :date)) and
+      Enum.any?(Map.drop(attrs, [:date, :latitude, :longitude, :elevation, :gps_as_of, :streamed]), fn {_k, v} -> not is_nil(v) end)
+  end
+
+  defp insert_charge_position!(car, attrs) do
+    case insert_position(car, attrs) do
+      {:ok, pos} -> pos
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp timely_charge_fix?(%{date: %DateTime{} = at, gps_as_of: %DateTime{} = fix,
+                            latitude: lat, longitude: lng}, %DateTime{} = charged)
+       when not is_nil(lat) and not is_nil(lng) do
+    not DateTime.after?(fix, at) and not DateTime.after?(at, charged) and
+      DateTime.compare(DateTime.truncate(fix,:second), DateTime.truncate(charged,:second)) == :eq
+  end
+
+  defp timely_charge_fix?(_, _), do: false
+
+  defp save_charge!(id, charge_date, position, opts) do
     address_id =
-      if has_fix and lookup_address do
+      if position && Keyword.get(opts, :lookup_address, true) do
         case Locations.find_address(position) do
-          {:ok, %Locations.Address{id: id}} ->
-            id
-
-          {:error, reason} ->
-            Logger.warning("Address not found: #{inspect(reason)}")
-            nil
+          {:ok, %Locations.Address{id: found}} -> found
+          {:error, _} -> nil
         end
       end
 
     geofence_id =
-      if has_fix do
-        with %GeoFence{id: id} <- Locations.find_geofence(position), do: id
+      if position do
+        with %GeoFence{id: found} <- Locations.find_geofence(position), do: found
       end
 
-    with {:ok, cproc} <-
-           %ChargingProcess{
-             car_id: id,
-             address_id: address_id,
-             geofence_id: geofence_id,
-             position_id: existing_id
-           }
-           |> ChargingProcess.changeset(
-             if(existing_id,
-               do: %{start_date: Map.get(attrs, :date)},
-               else: %{start_date: Map.get(attrs, :date), position: position}
-             )
-           )
-           |> Repo.insert() do
-      {:ok, Repo.preload(cproc, [:address, :geofence])}
+    case %ChargingProcess{car_id: id, position_id: position && position.id,
+                          geofence_id: geofence_id, address_id: address_id}
+         |> ChargingProcess.changeset(%{start_date: charge_date})
+         |> Repo.insert() do
+      {:ok, charge} -> Repo.preload(charge, [:position, :address, :geofence])
+      {:error, reason} -> Repo.rollback(reason)
     end
   end
 

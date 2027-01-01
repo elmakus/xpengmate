@@ -661,12 +661,9 @@ defmodule TeslaMate.LocationsGeofencesTest do
   end
 
   defp create_charging_process(car, %{latitude: lat, longitude: lng}) do
+    date = DateTime.utc_now()
     {:ok, charging_process_id} =
-      Log.start_charging_process(car, %{
-        date: DateTime.utc_now(),
-        latitude: lat,
-        longitude: lng
-      })
+      Log.start_charging_process(car, %{date: date, gps_as_of: date, latitude: lat, longitude: lng}, date)
 
     charges = [
       %{
