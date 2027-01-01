@@ -369,7 +369,7 @@ class HistoryService:
                 while part := await reader.next():
                     name = part.filename
                     if not name:
-                        continue
+                        raise ValueError("expected a named ZIP file part")
                     if (not name.lower().endswith(".zip") or len(name.encode()) > 250
                             or "/" in name or chr(92) in name or "%" in name or name.startswith(".")
                             or any(ord(c)<32 for c in name) or name in files or len(files)>=MAX_FILES):
