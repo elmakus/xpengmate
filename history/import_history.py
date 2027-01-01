@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+from itertools import accumulate
 import datetime as dt
 import logging
 import os
@@ -70,8 +71,16 @@ def naive_utc(value: Any) -> dt.datetime | None:
     return parsed.astimezone(UTC).replace(tzinfo=None)
 
 
+def configured_vin(vin):
+    vin = (vin or "").strip().upper()
+    if not vin or "*" in vin or "?" in vin:
+        raise ValueError("a complete destination VIN is required")
+    return vin
+
+
 def validated_rows(rows, vin, resource):
     """Use the same stable time key as the database; conflicting identities stop the snapshot."""
+    vin = configured_vin(vin)
     primary, by_id = {}, {}
     for row in rows:
         if not isinstance(row, dict) or str(row.get("vin") or "").strip().upper() != vin.strip().upper():
@@ -154,8 +163,8 @@ CREATE TABLE IF NOT EXISTS xpengmate_import (
 
 class Store:
     def __init__(self, dsn: str, vin: str, usable_kwh: float) -> None:
+        self.vin = configured_vin(vin)
         self.conn = psycopg.connect(dsn, autocommit=False)
-        self.vin = vin.strip().upper()
         self.usable_kwh = usable_kwh
         self.car_id: int | None = None
         self.scope = ""
@@ -239,7 +248,7 @@ class Store:
         with self.conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT start_date, COALESCE(end_date, start_date)
+                SELECT start_date, end_date
                 FROM drives d
                 WHERE d.car_id = %s
                 """,
@@ -251,7 +260,7 @@ class Store:
         with self.conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT start_date, COALESCE(end_date, start_date)
+                SELECT start_date, end_date
                 FROM charging_processes c
                 WHERE c.car_id = %s
                 """,
@@ -323,6 +332,7 @@ class Store:
                 drive_id = int(cur.fetchone()[0])
                 self.remember("drive", key, drive_id)
                 windows.append((start, end, drive_id))
+                skip.append((start,end))
                 inserted += 1
         self.checkpoint()
         _LOGGER.info("Imported %d drives", inserted)
@@ -336,6 +346,7 @@ class Store:
     ) -> list[tuple[dt.datetime, int]]:
         windows = sorted(drive_windows, key=lambda item: item[0])
         starts = [item[0] for item in windows]
+        max_ends = list(accumulate((item[1] or dt.datetime.max for item in windows), max))
         by_time: list[tuple[dt.datetime, int]] = []
         inserted = 0
         with self.conn.cursor() as cur:
@@ -349,7 +360,7 @@ class Store:
                     continue
                 if not (-90 <= lat <= 90 and -180 <= lon <= 180):
                     continue
-                drive_id = _containing_drive(windows, starts, when)
+                drive_id = _containing_drive(windows, starts, max_ends, when)
                 speed = as_float(point.get("speed_kmh"))
                 altitude = as_float(point.get("altitude_m"))
                 cur.execute(
@@ -438,6 +449,7 @@ class Store:
                 process_id = int(cur.fetchone()[0])
                 self.remember("charging_process", key, process_id)
                 created.append((session, process_id))
+                skip.append((start,end))
                 inserted += 1
         self.checkpoint()
         _LOGGER.info("Imported %d charging processes", inserted)
@@ -677,24 +689,28 @@ def _interpolate_range(
 
 
 def _overlaps(start: dt.datetime, end: dt.datetime, windows: list[tuple]) -> bool:
-    for other_start, other_end in windows:
-        if start <= other_end and end >= other_start:
-            return True
-    return False
+    hits = [(a,b) for a,b in windows if a < end and
+            (b is None or b > start or (a == b and a >= start))]
+    if not hits:
+        return False
+    if hits == [(start,end)]:
+        return True  # Same closed interval already exists; never acquire its ownership.
+    raise ValueError("overlapping or open interval is not uniquely covered")
 
 
-def _containing_drive(
-    windows: list[tuple[dt.datetime, dt.datetime, int]],
-    starts: list[dt.datetime],
-    when: dt.datetime,
-) -> int | None:
-    index = bisect.bisect_right(starts, when) - 1
-    if index < 0:
-        return None
-    start, end, drive_id = windows[index]
-    if start <= when <= end:
-        return drive_id
-    return None
+def _containing_drive(windows, starts, max_ends, when):
+    # Use the half-open interval convention: at a shared edge the new drive owns
+    # its first instant. No match is safer than an arbitrary choice on legacy overlaps.
+    idx = bisect.bisect_right(starts, when) - 1
+    found = None
+    while idx >= 0 and max_ends[idx] > when:
+        _, end, ident = windows[idx]
+        if end is None or (when < end and found is not None):
+            return None
+        if when < end:
+            found = ident
+        idx -= 1
+    return found
 
 
 def _nearest_position(
@@ -818,6 +834,8 @@ def _revise_owned(store, kind, before, after):
     when, old, digest = before
     if after[0] != when or after[2] != digest:
         raise ValueError(f"{kind}: changed identity or detail needs review")
+    if kind in ("trips","sessions","spans") and after[1]["end_date"] < old["end_date"]:
+        raise ValueError(f"{kind}: owned interval contracted")
     changes = {key: after[1][key] for key in old if old[key] != after[1][key]}
     if any(changes[k] is None and old[k] is not None for k in changes):
         raise ValueError(f"{kind}: previously reported measurement is missing")
@@ -830,9 +848,14 @@ def _revise_owned(store, kind, before, after):
     if not target:  # an overlapping native/export/legacy row was never ours to rewrite
         return
     setters = ", ".join(f"{col}=%s" for col in changes)
-    guards = " AND ".join(f"{col} IS NOT DISTINCT FROM %s" for col in changes)
-    result = store.conn.execute(f"UPDATE {table} SET {setters} WHERE id=%s AND car_id=%s AND {guards}",
-                                (*changes.values(), target[0], store.car_id, *(old[c] for c in changes)))
+    instant = "date" if kind == "positions" else "start_date"
+    # Recast the prior source projection through PostgreSQL's destination column
+    # types (including numeric scale), then guard every owned field and its identity.
+    guards = " AND ".join(f"dest.{col} IS NOT DISTINCT FROM prior.{col}" for col in old)
+    result = store.conn.execute(f"""UPDATE {table} AS dest SET {setters}
+        FROM jsonb_populate_record(NULL::{table},%s::jsonb) prior
+        WHERE dest.id=%s AND dest.car_id=%s AND dest.{instant}=%s AND {guards}""",
+        (*changes.values(), json.dumps(old), target[0], store.car_id, naive_utc(when)))
     if result.rowcount != 1:
         raise ValueError(f"{kind}: owned field or vehicle changed; no overwrite")
 
@@ -868,7 +891,7 @@ def apply_snapshot(store, source, trips, sessions, positions, tyres, intervals):
                         _revise_owned(store, kind, old, current[key])
 
             store.insert_drives(trips, store.untracked_drives())
-            windows = store.conn.execute("SELECT start_date,end_date,id FROM drives WHERE car_id=%s AND end_date IS NOT NULL",
+            windows = store.conn.execute("SELECT start_date,end_date,id FROM drives WHERE car_id=%s",
                                          (store.car_id,)).fetchall()
             store.insert_positions(positions, windows, store.untracked_position_dates())
             times = store.conn.execute("SELECT date,id FROM positions WHERE car_id=%s AND latitude IS NOT NULL AND longitude IS NOT NULL ORDER BY date,id",
@@ -889,7 +912,7 @@ def run(args: argparse.Namespace) -> int:
     dsn = args.database_url or os.environ.get("XPENGMATE_DATABASE_URL", "")
     supabase_url = args.supabase_url or os.environ.get("SUPABASE_URL", "")
     service_key = args.service_key or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
-    vin = args.vin or os.environ.get("XPENG_VIN", "")
+    vin = configured_vin(args.vin or os.environ.get("XPENG_VIN", ""))
     export_zip = args.export_zip or os.environ.get("XPENG_EXPORT_ZIP", "")
     if not dsn:
         print("XPENGMATE_DATABASE_URL is required", file=sys.stderr)
