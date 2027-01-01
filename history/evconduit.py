@@ -39,7 +39,7 @@ class Evconduit:
 
     # -- transport --------------------------------------------
 
-    def _get(self, table: str, params: dict[str, str]) -> list[dict[str, Any]]:
+    def _get(self, table: str, params: dict[str, str]) -> tuple[list[dict[str, Any]], str]:
         query = urllib.parse.urlencode(params)
         url = f"{self.base}/{table}?{query}"
         request = urllib.request.Request(
@@ -48,10 +48,12 @@ class Evconduit:
                 "apikey": self._key,
                 "Authorization": f"Bearer {self._key}",
                 "Accept": "application/json",
+                "Prefer": "count=exact",
             },
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                coverage = response.headers.get("Content-Range", "")
                 payload = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:  # type: ignore[attr-defined]
             body = exc.read().decode("utf-8", errors="replace")[:400]
@@ -60,20 +62,31 @@ class Evconduit:
             raise EvconduitError(f"{table}: {exc}") from exc
         if not isinstance(payload, list):
             raise EvconduitError(f"{table}: unexpected payload {str(payload)[:200]}")
-        return payload
+        return payload, coverage
 
     def _pages(self, table: str, params: dict[str, str]) -> Iterator[dict[str, Any]]:
         offset = 0
+        total = None
         while True:
-            page = self._get(
+            page, coverage = self._get(
                 table,
                 {**params, "limit": str(PAGE), "offset": str(offset)},
             )
-            for row in page:
-                yield row
-            if len(page) < PAGE:
+            bounds, sep, size = coverage.partition("/")
+            if not sep or not size.isdigit() or total not in (None, int(size)):
+                raise EvconduitError(f"{table}: missing or changing exact count")
+            total = int(size)
+            if page:
+                if bounds != f"{offset}-{offset + len(page) - 1}" or not all(isinstance(row, dict) for row in page):
+                    raise EvconduitError(f"{table}: invalid page coverage")
+            elif bounds != "*" or offset != total:
+                raise EvconduitError(f"{table}: incomplete page")
+            yield from page
+            offset += len(page)
+            if offset == total:
                 return
-            offset += PAGE
+            if not page or offset > total:
+                raise EvconduitError(f"{table}: row count mismatch")
 
     # -- tables -----------------------------------------------
 
@@ -107,7 +120,7 @@ class Evconduit:
 
     def positions(self, vin: str, since: str | None = None) -> list[dict[str, Any]]:
         params = {
-            "select": "recorded_at,latitude,longitude,speed_kmh,heading,altitude_m,accuracy_m,source",
+            "select": "vin,recorded_at,latitude,longitude,speed_kmh,heading,altitude_m,accuracy_m,source",
             "vin": f"eq.{vin}",
             "order": "recorded_at.asc",
         }

@@ -58,8 +58,9 @@ def resolve_zip(path: str) -> str:
     if candidate.is_file():
         return str(candidate)
     if candidate.is_dir():
+        from export_inbox import committed_files
         zips = sorted(
-            candidate.glob("*.zip"), key=lambda item: item.stat().st_mtime, reverse=True
+            committed_files(candidate), key=lambda item: item.stat().st_mtime, reverse=True
         )
         if zips:
             return str(zips[0])
@@ -96,7 +97,11 @@ def enrich(store: Any, paths: str | list[str]) -> int:
     """Only fill missing position fields; a sparse route cannot repair a drive summary."""
     files = [resolve_zip(paths)] if isinstance(paths, str) else paths
     matched = 0
-    with _stage(files) as db:
+    # Archive ingestion validates every participant first; standalone enrichment
+    # must not canonicalize a foreign/masked VIN without the same proof.
+    from export_parser import validate_destinations
+    validate_destinations(store.conn,files,store.vin)
+    with _stage(files,verified_vin=store.vin.upper()) as db:
         first, last = db.execute("SELECT min(t),max(t) FROM samples").fetchone()
         if first is None:
             return 0
@@ -123,5 +128,5 @@ def enrich(store: Any, paths: str | list[str]) -> int:
                         odometer=coalesce(odometer,%s), est_battery_range_km=coalesce(est_battery_range_km,%s)
                     WHERE id=%s AND car_id=%s""", (*values, ident, store.car_id))
                 matched += writer.rowcount
-    store.conn.commit()
+    store.checkpoint()
     return matched

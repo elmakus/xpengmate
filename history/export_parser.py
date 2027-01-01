@@ -234,7 +234,7 @@ def _seconds(tick: int) -> int | float:
 
 
 @contextmanager
-def _stage(paths: list[str]):
+def _stage(paths: list[str], verified_vin=None):
     """Private on-disk B-tree; no in-memory all-record sort or unzip to disk."""
     with tempfile.TemporaryDirectory(prefix="xpeng-export-") as tmp:
         with closing(sqlite3.connect(Path(tmp) / "samples.db")) as db:
@@ -258,7 +258,7 @@ def _stage(paths: list[str]):
                                     raw, encoding="utf-8-sig", newline=""))
                                 def observations():
                                     for row in reader:
-                                        values = {"vin": (row.get("vin") or "").strip().upper()}
+                                        values = {"vin": verified_vin or (row.get("vin") or "").strip().upper()}
                                         for key, col in fields.items():
                                             aliases = ENERGY_ALIASES.get(key, (col,))
                                             raw_value = next((row[x] for x in aliases if row.get(x)), None)
@@ -693,13 +693,24 @@ def parse_zip(zip_path: str) -> ExportData:
     return _segment(zip_path, ordered_samples([zip_path]))
 
 
-def parse_files(paths: list[str], *, report_conflict=None) -> MergedExport:
+@contextmanager
+def parse_for_import(paths, *, report_conflict=None, verified_vin=None):
+    """Keep the existing staged sample index available for exact overlap evidence.
+
+    A verified VIN may canonicalize masked aliases *after* destination validation.
+    """
     paths = sorted(set(paths))
-    if not paths:
-        return MergedExport()
-    with _stage(paths) as db:
+    with _stage(paths, verified_vin) as db:
         whole = _segment(paths[0], _ordered(db, report_conflict=report_conflict))
         files = [whole] if len(paths) == 1 else [
             _segment(path, _ordered(db, i)) for i, path in enumerate(paths)
         ]
-    return MergedExport(whole.vin, whole.drives, whole.charges, whole.tyres, whole.online, files, whole.conflicts, whole.held)
+        merged = MergedExport(whole.vin, whole.drives, whole.charges, whole.tyres, whole.online, files, whole.conflicts, whole.held)
+        yield merged, lambda lo, hi: _ordered(db, bounds=(round(lo*1_000_000), round(hi*1_000_000)))
+
+
+def parse_files(paths: list[str], *, report_conflict=None) -> MergedExport:
+    if not paths:
+        return MergedExport()
+    with parse_for_import(paths, report_conflict=report_conflict) as (merged, _):
+        return merged

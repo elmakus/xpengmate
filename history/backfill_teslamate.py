@@ -39,6 +39,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from history_writer import writer
 import psycopg
 
 from location_evidence import session_positions
@@ -63,9 +64,10 @@ def _epoch(value: dt.datetime | None) -> int | None:
 
 
 class Backfill:
-    def __init__(self, dsn: str, vin: str, usable_kwh: float, *, geocode: bool = False) -> None:
+    def __init__(self, dsn: str, vin: str, usable_kwh: float, *, geocode: bool = False, conn=None) -> None:
         self.usable_kwh = capacity(usable_kwh)
-        self.conn = psycopg.connect(dsn, autocommit=False)
+        self._owns_connection = conn is None
+        self.conn = conn if conn is not None else psycopg.connect(dsn, autocommit=False)
         self.vin = vin
         self.geocode = geocode
         with self.conn.cursor() as cur:
@@ -80,6 +82,10 @@ class Backfill:
         self._last_geocode = 0.0
 
     # -- helpers ---------------------------------------------
+
+    def checkpoint(self):
+        if self._owns_connection:
+            self.conn.commit()
 
     def _count(self, key: str, amount: int = 1) -> None:
         self.stats[key] = self.stats.get(key, 0) + amount
@@ -216,7 +222,7 @@ class Backfill:
                 )
                 if cur.rowcount:
                     self._count("charges_ranges")
-        self.conn.commit()
+        self.checkpoint()
 
     @staticmethod
     def _match_window(windows: list[tuple[int, int, int]], start: int, end: int) -> int | None:
@@ -279,7 +285,7 @@ class Backfill:
                 )
                 if cur.rowcount:
                     self._count("drives_position_fill")
-        self.conn.commit()
+        self.checkpoint()
 
         for charge_id, start, end in self._charges():
             positions = self._position_ids(start, end or start)
@@ -325,7 +331,7 @@ class Backfill:
                 )
                 if cur.rowcount:
                     self._count("charges_position_fill")
-        self.conn.commit()
+        self.checkpoint()
 
     def normalise_positions(self) -> None:
         with self.conn.cursor() as cur:
@@ -338,7 +344,7 @@ class Backfill:
                 (self.car_id,),
             )
             self._count("positions_range_normalised", cur.rowcount)
-        self.conn.commit()
+        self.checkpoint()
 
     def normalise_charge_samples(self) -> None:
         with self.conn.cursor() as cur:
@@ -352,7 +358,7 @@ class Backfill:
                 (self.car_id,),
             )
             self._count("charge_samples_range", cur.rowcount)
-        self.conn.commit()
+        self.checkpoint()
 
     def classify_charge_type(self, merged: MergedExport | None = None) -> None:
         peaks: dict[int, float] = {}
@@ -430,7 +436,7 @@ class Backfill:
                     (None if is_dc else 1, is_dc, charge_id),
                 )
                 self._count("charge_samples_classified", cur.rowcount)
-        self.conn.commit()
+        self.checkpoint()
 
     def _insert_synthetic_sample(
         self,
@@ -503,7 +509,7 @@ class Backfill:
                 for row in cur.fetchall()
                 if row[1] is not None and row[2] is not None
             ]
-        self.conn.commit()
+        self.checkpoint()
 
         for drive_id, start, end in self._drives():
             with self.conn.cursor() as cur:
@@ -527,7 +533,7 @@ class Backfill:
                         (address_id, drive_id),
                     )
                     self._count("drive_addresses", cur.rowcount)
-            self.conn.commit()
+            self.checkpoint()
 
         for charge_id, start, end in self._charges():
             with self.conn.cursor() as cur:
@@ -550,7 +556,7 @@ class Backfill:
                     WHERE id=%s AND car_id=%s AND (position_id IS NULL OR (address_id IS NULL AND %s::integer IS NOT NULL))
                 """,(address_id,position_id,charge_id,self.car_id,address_id))
                 self._count("charge_positions_linked",cur.rowcount)
-        self.conn.commit()
+        self.checkpoint()
 
     def _address_for_position(self, position_id: int) -> int | None:
         with self.conn.cursor() as cur:
@@ -651,7 +657,7 @@ class Backfill:
                 f"INSERT INTO addresses ({columns}) VALUES ({placeholders}) RETURNING id", values
             )
             address_id = int(cur.fetchone()[0])
-        self.conn.commit()
+        self.checkpoint()
         self._addresses.append((address_id, latitude, longitude))
         self._count("addresses_created")
         return address_id
@@ -691,16 +697,13 @@ def main(argv: list[str] | None = None) -> int:
     if not args.database_url or not args.vin:
         print("XPENGMATE_DATABASE_URL and XPENG_VIN are required", file=sys.stderr)
         return 2
-    backfill = Backfill(
-        args.database_url,
-        args.vin,
-        capacity(args.usable_kwh),
-        geocode=args.geocode and not args.no_geocode,
-    )
-    paths = args.zips or [str(p) for p in sorted(Path(args.exports_dir).glob("*.zip"))]
-    if paths:
-        validate_destinations(backfill.conn, paths, args.vin)
-    stats = backfill.run(parse_files(paths) if paths else None)
+    from export_inbox import committed_files
+    paths = args.zips or [str(p) for p in committed_files(Path(args.exports_dir))]
+    with writer(args.database_url) as conn, conn.transaction():
+        if paths:
+            validate_destinations(conn, paths, args.vin)
+        backfill = Backfill(args.database_url,args.vin,capacity(args.usable_kwh),geocode=args.geocode and not args.no_geocode,conn=conn)
+        stats = backfill.run(parse_files(paths) if paths else None)
     print(json.dumps(stats, indent=2, sort_keys=True))
     return 0
 

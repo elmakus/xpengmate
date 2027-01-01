@@ -20,7 +20,8 @@ import sys
 from datetime import datetime, timezone
 from typing import Any
 
-from import_history import Store, naive_utc, validate_session_curves
+from history_writer import writer
+from import_history import Store, apply_snapshot, naive_utc, validated_rows, validate_session_curves
 from xpeng_api import ApiError, XpengDataApi, build_curve
 
 _LOGGER = logging.getLogger("xpengmate.history.api")
@@ -64,11 +65,20 @@ def attach_curves(sessions, curves):
             session["curve"] = raw
 
 
-def run() -> int:
-    dsn = os.environ.get("XPENGMATE_DATABASE_URL", "")
-    vin = os.environ.get("XPENG_VIN", "")
-    base_url = os.environ.get("EVCONDUIT_API_URL", "")
-    api_key = os.environ.get("EVCONDUIT_API_KEY", "")
+def run(*, conn=None, env=None) -> int:
+    env = os.environ if env is None else env
+    dsn = env.get("XPENGMATE_DATABASE_URL", "")
+    if not dsn:
+        return 2
+    with writer(dsn,conn) as locked:
+        return _run(locked,env)
+
+
+def _run(locked, env) -> int:
+    dsn = env.get("XPENGMATE_DATABASE_URL", "")
+    vin = env.get("XPENG_VIN", "")
+    base_url = env.get("EVCONDUIT_API_URL", "")
+    api_key = env.get("EVCONDUIT_API_KEY", "")
     if not dsn or not vin or not base_url or not api_key:
         print(
             "XPENGMATE_DATABASE_URL, XPENG_VIN, EVCONDUIT_API_URL and "
@@ -79,27 +89,16 @@ def run() -> int:
 
     client = XpengDataApi(base_url, api_key)
     try:
-        trips = [trip for trip in client.trips(vin=vin) if _vin_matches(trip, vin)]
-        sessions = [
-            session
-            for session in client.charging_sessions(vin=vin)
-            if _vin_matches(session, vin)
-        ]
-        positions = [
-            point for point in client.positions(vin=vin) if _vin_matches(point, vin, allow_empty=True)
-        ]
-        tyres = [
-            reading
-            for reading in client.tyre_pressures(vin=vin)
-            if _vin_matches(reading, vin)
-        ]
-        curves = [
-            curve for curve in client.charge_curves(vin=vin) if _vin_matches(curve, vin)
-        ]
-        spans = [
-            span for span in client.state_spans(vin=vin) if _vin_matches(span, vin)
-        ]
-    except ApiError as exc:
+        trips = validated_rows(client.trips(vin=vin), vin, "trips")
+        sessions = validated_rows(client.charging_sessions(vin=vin), vin, "sessions")
+        positions = validated_rows(client.positions(vin=vin), vin, "positions")
+        tyres = validated_rows(client.tyre_pressures(vin=vin), vin, "tyres")
+        curves = validated_rows(client.charge_curves(vin=vin), vin, "curves")
+        spans = validated_rows(client.state_spans(vin=vin), vin, "spans")
+        session_ids = {str(s["id"]) for s in sessions if s.get("id") is not None}
+        if any(str(c["id"]) not in session_ids for c in curves):
+            raise ValueError("orphan charge curve")
+    except (ApiError, ValueError) as exc:
         _LOGGER.error("EVConduit data API failed: %s", exc)
         return 1
     _LOGGER.info(
@@ -121,33 +120,13 @@ def run() -> int:
         _LOGGER.error("Invalid EVConduit charge curve: %s", exc)
         return 1
 
-    store = Store(dsn, vin, capacity())
+    store = Store(dsn, vin, capacity(env.get("XPENG_USABLE_BATTERY_KWH")),conn=locked)
     try:
-        store.prepare()
-        if any(s.get("curve") is not None for s in sessions):
-            store.conn.execute("SELECT charging_process_id FROM xpengmate_evconduit_curve LIMIT 0")
-        removed = store.forget(["charging_process", "drive", "position", "state"])
-        _LOGGER.info("Removed %d rows from the previous import", removed)
-        live_drives = store.untracked_drives()
-        live_charges = store.untracked_charge_windows()
-        live_positions = store.untracked_position_dates()
-        windows = store.insert_drives(trips, live_drives)
-        position_times = store.insert_positions(positions, windows, live_positions)
-        store.insert_charging_processes(sessions, position_times, live_charges, curve_source="api")
-        store.import_tyre_pressures(tyres)
-        intervals = state_intervals(spans)
-        store.insert_states(intervals)
+        apply_snapshot(store, "api", trips, sessions, positions, tyres, state_intervals(spans))
     finally:
         store.close()
     _LOGGER.info("EVConduit data API import complete")
     return 0
-
-
-def _vin_matches(record: dict[str, Any], vin: str, *, allow_empty: bool = False) -> bool:
-    value = record.get("vin")
-    if value in (None, ""):
-        return allow_empty
-    return str(value).upper() == vin.upper()
 
 
 def main() -> int:

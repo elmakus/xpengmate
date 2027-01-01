@@ -37,6 +37,12 @@ from psycopg.types.json import Jsonb
 
 from charge_curve import measurement, validated
 
+import hashlib
+import json
+
+import psycopg
+from history_writer import writer
+
 from export_parser import validate_destinations
 
 from location_evidence import session_positions
@@ -74,6 +80,38 @@ def naive_utc(value: Any) -> dt.datetime | None:
     if parsed.tzinfo is None:
         return parsed
     return parsed.astimezone(UTC).replace(tzinfo=None)
+
+
+def validated_rows(rows, vin, resource):
+    """Use the same stable time key as the database; conflicting identities stop the snapshot."""
+    primary, by_id = {}, {}
+    for row in rows:
+        if not isinstance(row, dict) or str(row.get("vin") or "").strip().upper() != vin.strip().upper():
+            raise ValueError(f"{resource}: unverified vehicle identity")
+        if resource == "curves":
+            key = row.get("id")
+        else:
+            clock = "recorded_at" if resource in ("tyres", "positions") else "started_at"
+            key = naive_utc(row.get(clock))
+            if resource in ("trips", "sessions", "spans"):
+                end = naive_utc(row.get("ended_at"))
+                if key is None or end is None or end <= key:
+                    raise ValueError(f"{resource}: invalid interval")
+        if key in (None, ""):
+            raise ValueError(f"{resource}: missing stable key")
+        if key in primary and primary[key] != row:
+            raise ValueError(f"{resource}: conflicting rows for a stable key")
+        ident = row.get("id")
+        if ident is not None and by_id.setdefault(str(ident), key) != key:
+            raise ValueError(f"{resource}: conflicting source ID")
+        if resource == "positions":
+            lat, lon = as_float(row.get("latitude")), as_float(row.get("longitude"))
+            if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError("positions: invalid recorded coordinate pair")
+        if resource == "spans" and row.get("state") not in ("online","offline","asleep"):
+            raise ValueError("spans: unknown state")
+        primary[key] = row
+    return list(primary.values())
 
 
 def as_float(value: Any) -> float | None:
@@ -127,14 +165,21 @@ CREATE TABLE IF NOT EXISTS xpengmate_import (
 
 
 class Store:
-    def __init__(self, dsn: str, vin: str, usable_kwh: float) -> None:
+    def __init__(self, dsn: str, vin: str, usable_kwh: float, *, conn=None) -> None:
+        self._own_connection = conn is None
+        self.conn = conn if conn is not None else psycopg.connect(dsn, autocommit=False)
+        self.vin = vin.strip().upper()
         self.usable_kwh = capacity(usable_kwh)
-        self.conn = psycopg.connect(dsn, autocommit=False)
-        self.vin = vin
         self.car_id: int | None = None
+        self.scope = ""
+
+    def checkpoint(self) -> None:
+        if self._own_connection and not self.scope:
+            self.conn.commit()
 
     def close(self) -> None:
-        self.conn.close()
+        if self._own_connection:
+            self.conn.close()
 
     # -- schema / identity -----------------------------------
 
@@ -142,8 +187,11 @@ class Store:
         with self.conn.cursor() as cur:
             cur.execute(TRACKING_TABLE)
             cur.execute(SCHEMA_CONCESSION)
-            cur.execute("SELECT id FROM cars WHERE vin = %s", (self.vin,))
-            row = cur.fetchone()
+            cur.execute("SELECT id FROM cars WHERE upper(vin) = upper(%s)", (self.vin,))
+            rows = cur.fetchall()
+            if len(rows) > 1:
+                raise ValueError("vehicle identity is ambiguous")
+            row = rows[0] if rows else None
             eid, vid = stable_ids(self.vin)
             if row:
                 self.car_id = int(row[0])
@@ -182,45 +230,10 @@ class Store:
                 _LOGGER.info(
                     "Created car id %s (eid=%s vid=%s)", self.car_id, eid, vid
                 )
-            self.conn.commit()
+            self.checkpoint()
         return self.car_id
 
     # -- tracking --------------------------------------------
-
-    def tracked_ids(self, kind: str) -> list[int]:
-        with self.conn.cursor() as cur:
-            cur.execute(
-                "SELECT target_id FROM xpengmate_import WHERE kind = %s AND target_id IS NOT NULL",
-                (kind,),
-            )
-            return [int(row[0]) for row in cur.fetchall()]
-
-    def forget(self, kinds: Sequence[str]) -> int:
-        """Delete the rows a previous run created, leaving live rows alone."""
-        removed = 0
-        order = ["charging_process", "drive", "position", "state"]
-        tables = {
-            "charging_process": "charging_processes",
-            "drive": "drives",
-            "position": "positions",
-            "state": "states",
-        }
-        with self.conn.cursor() as cur:
-            for kind in order:
-                if kind not in kinds:
-                    continue
-                ids = self.tracked_ids(kind)
-                if not ids:
-                    continue
-                cur.execute(
-                    f"DELETE FROM {tables[kind]} WHERE id = ANY(%s)", (ids,)
-                )
-                removed += cur.rowcount
-                cur.execute(
-                    "DELETE FROM xpengmate_import WHERE kind = %s", (kind,)
-                )
-        self.conn.commit()
-        return removed
 
     def remember(self, kind: str, key: str, target_id: int | None) -> None:
         with self.conn.cursor() as cur:
@@ -231,7 +244,7 @@ class Store:
                 ON CONFLICT (kind, source_key) DO UPDATE
                     SET target_id = EXCLUDED.target_id, imported_at = now()
                 """,
-                (kind, key, target_id),
+                (kind, self.scope + key, target_id),
             )
 
     # -- untracked (live) coverage ---------------------------
@@ -243,8 +256,6 @@ class Store:
                 SELECT start_date, COALESCE(end_date, start_date)
                 FROM drives d
                 WHERE d.car_id = %s
-                  AND NOT EXISTS (SELECT 1 FROM xpengmate_import i
-                                  WHERE i.kind IN ('drive','export-drive') AND i.target_id = d.id)
                 """,
                 (self.car_id,),
             )
@@ -257,8 +268,6 @@ class Store:
                 SELECT start_date, COALESCE(end_date, start_date)
                 FROM charging_processes c
                 WHERE c.car_id = %s
-                  AND NOT EXISTS (SELECT 1 FROM xpengmate_import i
-                                  WHERE i.kind IN ('charging_process','export-charge') AND i.target_id = c.id)
                 """,
                 (self.car_id,),
             )
@@ -271,8 +280,6 @@ class Store:
                 SELECT p.date
                 FROM positions p
                 WHERE p.car_id = %s
-                  AND NOT EXISTS (SELECT 1 FROM xpengmate_import i
-                                  WHERE i.kind = 'position' AND i.target_id = p.id)
                 """,
                 (self.car_id,),
             )
@@ -331,7 +338,7 @@ class Store:
                 self.remember("drive", key, drive_id)
                 windows.append((start, end, drive_id))
                 inserted += 1
-        self.conn.commit()
+        self.checkpoint()
         _LOGGER.info("Imported %d drives", inserted)
         return windows
 
@@ -386,7 +393,7 @@ class Store:
                 )
                 by_time.append((when, position_id))
                 inserted += 1
-        self.conn.commit()
+        self.checkpoint()
         _LOGGER.info("Imported %d positions", inserted)
         by_time.sort()
         return by_time
@@ -450,7 +457,7 @@ class Store:
                 inserted += 1
         # Each session and its raw evidence commit together.
         self.insert_charge_samples(created, source=curve_source)
-        self.conn.commit()
+        self.checkpoint()
         _LOGGER.info("Imported %d charging processes", inserted)
         return created
 
@@ -506,7 +513,7 @@ class Store:
         if not rows:
             return 0
         with self.conn.cursor() as cur:
-            cur.execute("DROP TABLE IF EXISTS xpengmate_tyres")
+            cur.execute("DROP TABLE IF EXISTS pg_temp.xpengmate_tyres")
             cur.execute(
                 """
                 CREATE TEMP TABLE xpengmate_tyres (
@@ -522,32 +529,35 @@ class Store:
             cur.execute(
                 """
                 UPDATE positions p SET
-                    tpms_pressure_fl = (
+                    tpms_pressure_fl = COALESCE(p.tpms_pressure_fl, (
                         SELECT t.fl FROM xpengmate_tyres t
                         WHERE abs(extract(epoch FROM (t.recorded_at - p.date))) <= 3600
                         ORDER BY abs(extract(epoch FROM (t.recorded_at - p.date)))
-                        LIMIT 1),
-                    tpms_pressure_fr = (
+                        LIMIT 1)),
+                    tpms_pressure_fr = COALESCE(p.tpms_pressure_fr, (
                         SELECT t.fr FROM xpengmate_tyres t
                         WHERE abs(extract(epoch FROM (t.recorded_at - p.date))) <= 3600
                         ORDER BY abs(extract(epoch FROM (t.recorded_at - p.date)))
-                        LIMIT 1),
-                    tpms_pressure_rl = (
+                        LIMIT 1)),
+                    tpms_pressure_rl = COALESCE(p.tpms_pressure_rl, (
                         SELECT t.rl FROM xpengmate_tyres t
                         WHERE abs(extract(epoch FROM (t.recorded_at - p.date))) <= 3600
                         ORDER BY abs(extract(epoch FROM (t.recorded_at - p.date)))
-                        LIMIT 1),
-                    tpms_pressure_rr = (
+                        LIMIT 1)),
+                    tpms_pressure_rr = COALESCE(p.tpms_pressure_rr, (
                         SELECT t.rr FROM xpengmate_tyres t
                         WHERE abs(extract(epoch FROM (t.recorded_at - p.date))) <= 3600
                         ORDER BY abs(extract(epoch FROM (t.recorded_at - p.date)))
-                        LIMIT 1)
-                WHERE p.car_id = %s
+                        LIMIT 1))
+                WHERE p.car_id = %s AND EXISTS (
+                    SELECT 1 FROM xpengmate_import i
+                    WHERE i.kind='position' AND i.target_id=p.id AND starts_with(i.source_key,%s)
+                )
                 """,
-                (self.car_id,),
+                (self.car_id, self.scope + self.vin + ":"),
             )
             updated = cur.rowcount
-        self.conn.commit()
+        self.checkpoint()
         _LOGGER.info("Attached tyre pressures to %d positions", updated)
         return updated
 
@@ -578,7 +588,7 @@ class Store:
                 self.remember("state", key, state_id)
                 existing.append((start, end))
                 inserted += 1
-        self.conn.commit()
+        self.checkpoint()
         _LOGGER.info("Imported %d states", inserted)
         return inserted
 
@@ -669,7 +679,141 @@ def derive_states(
 # -- entry point ---------------------------------------------
 
 
-def run(args: argparse.Namespace) -> int:
+# Compare only columns this source actually owns, never a cost, address or linked geometry.
+_SNAPSHOT_TABLES = {"trips": ("drive", "drives"), "sessions": ("charging_process", "charging_processes"),
+                    "positions": ("position", "positions"), "spans": ("state", "states")}
+
+
+def _projection(kind, row):
+    if kind == "spans":
+        return {"end_date": row[1].isoformat(), "state": row[2]}
+    if kind == "tyres":
+        return {}
+    if kind == "positions":
+        return {"speed": as_int(row.get("speed_kmh")), "elevation": as_int(row.get("altitude_m"))}
+    seconds = as_int(row.get("duration_seconds"))
+    fields = {"end_date": naive_utc(row["ended_at"]).isoformat(),
+              "duration_min": round(seconds/60) if seconds is not None else None}
+    if kind == "trips":
+        fields.update(distance=as_float(row.get("distance_km")), start_km=as_float(row.get("odometer_start")),
+                      end_km=as_float(row.get("odometer_end")), speed_max=as_int(row.get("max_speed_kmh")))
+    else:
+        fields.update(charge_energy_added=as_float(row.get("energy_dc_kwh")), charge_energy_used=as_float(row.get("energy_input_kwh")),
+                      start_battery_level=as_int(row.get("soc_start")), end_battery_level=as_int(row.get("soc_end")))
+    return fields
+
+
+def _snapshot_tokens(kind, rows):
+    tokens = {}
+    for row in rows:
+        when = (row[0] if kind == "spans" else naive_utc(row.get(
+            "recorded_at" if kind in ("positions", "tyres") else "started_at"))).isoformat()
+        fields = _projection(kind, row)
+        ident = None if kind == "spans" else row.get("id")
+        # A changed coordinate, charge curve or time key requires reconciliation, not reassignment.
+        guarded = (row if kind == "tyres" else
+                   [row.get(k) for k in (("latitude","longitude") if kind == "positions" else
+                    ("curve","range_start_km","range_end_km","is_dc_fast") if kind == "sessions" else ())]) if kind != "spans" else []
+        digest = hashlib.sha256(json.dumps(guarded, sort_keys=True, allow_nan=False).encode()).hexdigest()
+        key = "id:" + str(ident) if ident is not None else "time:" + when
+        token = [when, fields, digest]
+        if key in tokens and tokens[key] != token:
+            raise ValueError(f"{kind}: unstable source identity")
+        tokens[key] = token
+    return tokens
+
+
+def _revise_owned(store, kind, before, after):
+    when, old, digest = before
+    if after[0] != when or after[2] != digest:
+        raise ValueError(f"{kind}: changed identity or detail needs review")
+    changes = {key: after[1][key] for key in old if old[key] != after[1][key]}
+    if any(changes[k] is None and old[k] is not None for k in changes):
+        raise ValueError(f"{kind}: previously reported measurement is missing")
+    if not changes or kind not in _SNAPSHOT_TABLES:
+        return
+    track, table = _SNAPSHOT_TABLES[kind]
+    key = store.scope + store.vin + ":" + when
+    target = store.conn.execute("SELECT target_id FROM xpengmate_import WHERE kind=%s AND source_key=%s",
+                                (track, key)).fetchone()
+    if not target:  # an overlapping native/export/legacy row was never ours to rewrite
+        return
+    setters = ", ".join(f"{col}=%s" for col in changes)
+    guards = " AND ".join(f"{col} IS NOT DISTINCT FROM %s" for col in changes)
+    result = store.conn.execute(f"UPDATE {table} SET {setters} WHERE id=%s AND car_id=%s AND {guards}",
+                                (*changes.values(), target[0], store.car_id, *(old[c] for c in changes)))
+    if result.rowcount != 1:
+        raise ValueError(f"{kind}: owned field or vehicle changed; no overwrite")
+
+
+def apply_snapshot(store, source, trips, sessions, positions, tyres, intervals):
+    """Read and validate all endpoints before calling. Reconcile in place or roll back the whole refresh."""
+    if source not in ("api","supabase"):
+        raise ValueError("unknown snapshot source")
+    resources = {"trips": trips, "sessions": sessions, "positions": positions, "tyres": tyres}
+    for kind, rows in resources.items():
+        resources[kind] = validated_rows(rows, store.vin, kind)
+    trips, sessions, positions, tyres = resources.values()
+    validate_session_curves(sessions)
+    resources["spans"] = intervals
+    manifest = {kind: _snapshot_tokens(kind, rows) for kind, rows in resources.items()}
+    if not any(manifest.values()):
+        raise ValueError("empty full snapshot; nothing changed")
+    try:
+        store.scope = source + ":"
+        with store.conn.transaction():
+            store.conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("xpengmate:" + store.vin,))
+            store.prepare()
+            store.conn.execute("""CREATE TABLE IF NOT EXISTS xpengmate_snapshot (
+                car_id integer NOT NULL REFERENCES cars(id), source text NOT NULL, manifest jsonb NOT NULL,
+                PRIMARY KEY (car_id,source))""")
+            prev = store.conn.execute("SELECT manifest FROM xpengmate_snapshot WHERE car_id=%s AND source=%s FOR UPDATE",
+                                      (store.car_id, source)).fetchone()
+            for kind, prior in (prev[0] if prev else {}).items():
+                current = manifest[kind]
+                if prior.keys() - current.keys():
+                    raise ValueError(f"{kind}: snapshot coverage contracted")
+                for key, old in prior.items():
+                    if old != current[key]:
+                        _revise_owned(store, kind, old, current[key])
+
+            store.insert_drives(trips, store.untracked_drives())
+            windows = store.conn.execute("SELECT start_date,end_date,id FROM drives WHERE car_id=%s AND end_date IS NOT NULL",
+                                         (store.car_id,)).fetchall()
+            store.insert_positions(positions, windows, store.untracked_position_dates())
+            times = store.conn.execute("SELECT date,id FROM positions WHERE car_id=%s AND latitude IS NOT NULL AND longitude IS NOT NULL ORDER BY date,id",
+                                       (store.car_id,)).fetchall()
+            store.insert_charging_processes(sessions, times, store.untracked_charge_windows(),curve_source=source)
+            # Source revisions may supply a curve for an already owned session.
+            # Reapply only a matching tracked target, never a coincident live row.
+            for session in sessions:
+                if session.get("curve") is None:
+                    continue
+                start=naive_utc(session["started_at"])
+                row=store.conn.execute("SELECT target_id FROM xpengmate_import WHERE kind='charging_process' AND source_key=%s",
+                    (store.scope+store.vin+":"+start.isoformat(),)).fetchone()
+                if row:
+                    store.insert_charge_samples([(session,row[0])],source=source)
+            store.import_tyre_pressures(tyres)
+            store.insert_states(intervals)
+            store.conn.execute("""INSERT INTO xpengmate_snapshot VALUES (%s,%s,%s::jsonb)
+                ON CONFLICT (car_id,source) DO UPDATE SET manifest=excluded.manifest
+                WHERE xpengmate_snapshot.manifest IS DISTINCT FROM excluded.manifest""",
+                (store.car_id, source, json.dumps(manifest,allow_nan=False)))
+    finally:
+        store.scope = ""
+
+
+def run(args: argparse.Namespace, *, conn=None) -> int:
+    dsn = args.database_url or os.environ.get("XPENGMATE_DATABASE_URL", "")
+    if not dsn:
+        return 2
+    with writer(dsn,conn) as locked:
+        with locked.transaction():
+            return _run(args,locked)
+
+
+def _run(args, locked) -> int:
     dsn = args.database_url or os.environ.get("XPENGMATE_DATABASE_URL", "")
     supabase_url = args.supabase_url or os.environ.get("SUPABASE_URL", "")
     service_key = args.service_key or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
@@ -683,54 +827,25 @@ def run(args: argparse.Namespace) -> int:
         return 2
 
     api = Evconduit(supabase_url, service_key)
-    store = Store(dsn, vin, capacity(args.usable_kwh))
+    store = Store(dsn, vin, capacity(args.usable_kwh),conn=locked)
     try:
         if export_zip:
             export_zip = export_enrich.resolve_zip(export_zip)
             validate_destinations(store.conn, [export_zip], vin)
-        store.prepare()
         if args.enrich_only:
             if not export_zip:
-                print("--enrich-only needs --export-zip / XPENG_EXPORT_ZIP", file=sys.stderr)
-                return 2
-            matched = export_enrich.enrich(store, export_zip)
-            _LOGGER.info("Export joined onto %d positions", matched)
+                raise ValueError("--enrich-only requires a ZIP file")
+            store.prepare()
+            export_enrich.enrich(store, export_zip)
             return 0
-        trips = api.trips(vin)
-        sessions = api.charging_sessions(vin)
-        positions = api.positions(vin)
-        validate_session_curves(sessions)
-        if any(s.get("curve") is not None for s in sessions):
-            store.conn.execute("SELECT charging_process_id FROM xpengmate_evconduit_curve LIMIT 0")
-        if not args.no_rebuild:
-            removed = store.forget(["charging_process", "drive", "position", "state"])
-            _LOGGER.info("Removed %d rows from the previous import", removed)
-
-        live_drives = store.untracked_drives()
-        live_charges = store.untracked_charge_windows()
-        live_positions = store.untracked_position_dates()
-        if live_drives or live_charges or live_positions:
-            _LOGGER.info(
-                "Live logger coverage found: %d drives / %d charges / %d positions "
-                "left untouched",
-                len(live_drives),
-                len(live_charges),
-                len(live_positions),
-            )
-
-        drive_windows = store.insert_drives(trips, live_drives)
-        position_times = store.insert_positions(positions, drive_windows, live_positions)
-        store.insert_charging_processes(sessions, position_times, live_charges)
-        store.import_tyre_pressures(api.tyre_pressures(vin))
+        trips = validated_rows(api.trips(vin), vin, "trips")
+        sessions = validated_rows(api.charging_sessions(vin), vin, "sessions")
+        positions = validated_rows(api.positions(vin), vin, "positions")
+        tyres = validated_rows(api.tyre_pressures(vin), vin, "tyres")
+        apply_snapshot(store, "supabase", trips, sessions, positions, tyres,
+                       derive_states(trips, sessions, positions))
         if export_zip:
-            matched = export_enrich.enrich(store, export_zip)
-            _LOGGER.info("Export joined onto %d positions", matched)
-        else:
-            _LOGGER.info(
-                "No XPENG export zip supplied; positions keep GPS only "
-                "(set XPENG_EXPORT_ZIP to fill battery/odometer/range)"
-            )
-        store.insert_states(derive_states(trips, sessions, positions))
+            export_enrich.enrich(store, export_zip)
         _LOGGER.info("History import complete")
     finally:
         store.close()

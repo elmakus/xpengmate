@@ -1,0 +1,61 @@
+"""Verified receipts are separate from legacy filename bookkeeping."""
+import json
+import re
+
+STAGES = ("vehicle","coverage","rows","enrichment","scoped_backfill","links")
+class GroupHeld(ValueError):
+    pass
+
+ATTEMPTS = """CREATE TABLE IF NOT EXISTS xpengmate_export_attempts (
+    vin text NOT NULL, sha256 text NOT NULL, state text NOT NULL CHECK (state IN ('held','failed')),
+    reason text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(vin,sha256))"""
+
+def note_attempt(conn,vin,sha,state,reason):
+    conn.execute("""INSERT INTO xpengmate_export_attempts(vin,sha256,state,reason) VALUES (%s,%s,%s,%s)
+        ON CONFLICT(vin,sha256) DO UPDATE SET state=EXCLUDED.state,reason=EXCLUDED.reason,updated_at=now()""",
+        (vin,sha,state,reason))
+
+def lookup_receipt(conn,vin,sha):
+    if not re.fullmatch("[0-9a-f]{64}",sha):
+        raise ValueError("expected a complete SHA-256")
+    if not conn.execute("SELECT to_regclass('xpengmate_export_imports')").fetchone()[0]:
+        return {"state":"unknown","retry":True}
+    row=conn.execute("""SELECT vin,to_jsonb(r)->'verification' FROM xpengmate_export_imports r
+                        WHERE sha256=%s""",(sha,)).fetchone()
+    if not row:
+        if conn.execute("SELECT to_regclass('xpengmate_export_attempts')").fetchone()[0]:
+            attempt=conn.execute("SELECT state,reason FROM xpengmate_export_attempts WHERE vin=%s AND sha256=%s",
+                                 (vin.strip().upper(),sha)).fetchone()
+            if attempt:
+                return {"state":attempt[0],"reason":attempt[1],"retry":True}
+        return {"state":"unknown","retry":True}
+    if not row[0] or row[0].strip().upper()!=vin.strip().upper():
+        return {"state":"unverified","retry":False}
+    proof=row[1] or {}
+    if proof.get("version")!=1 or proof.get("stages")!=list(STAGES):
+        return {"state":"legacy_unverified","retry":False}
+    return {"state":"committed","retry":False,"stages":list(STAGES)}
+
+def overlapping_groups(entries):
+    """Closed samples share an instant even when their file ranges only touch."""
+    group=[]
+    for item in sorted(entries,key=lambda i:(i["lo"],i["hi"],i["sha"])):
+        if group and item["lo"]>end:
+            yield group
+            group=[]
+        end=max(end,item["hi"]) if group else item["hi"]
+        group.append(item)
+    if group:
+        yield group
+
+def alias(conn,vin,name,sha):
+    row=conn.execute("""SELECT filename,sha256,vin FROM xpengmate_export_imports
+                     WHERE filename=%s OR verification->'aliases' ? %s""",(name,name)).fetchone()
+    if row and (row[1]!=sha or row[2]!=vin):
+        raise GroupHeld("name_conflict")
+    if lookup_receipt(conn,vin,sha)["state"]!="committed":
+        return
+    conn.execute("""UPDATE xpengmate_export_imports
+                 SET verification=jsonb_set(verification,'{aliases}',(verification->'aliases') || %s::jsonb)
+                 WHERE sha256=%s AND filename<>%s AND NOT(verification->'aliases' ? %s)""",
+                 (json.dumps([name]),sha,name,name))

@@ -26,9 +26,10 @@ class EnrichmentTests(unittest.TestCase):
                 (5,1,to_timestamp(1030),NULL,NULL)""")
             source = Path(tmp, "archive.zip")
             with zipfile.ZipFile(source, "w") as z:
+                z.writestr("driving_status_di.csv","timer,vin,v\n995,A,1\n")
                 z.writestr("driving_operation_di.csv","timer,vin,cdcu_totalodometer\n995,A,10\n1000.1,A,20\n1000.9,A,30\n")
                 z.writestr("driving_power_energy_di.csv","timer,vin,ldcu_bms_soc_disp\n995,A,21\n1000.1,A,22\n1000.9,A,22\n")
-            store = SimpleNamespace(conn=conn, car_id=1, vin="A")
+            store = SimpleNamespace(conn=conn, car_id=1, vin="A",checkpoint=lambda: None)
             self.assertEqual(enrich(store, str(source)), 3)
             self.assertEqual([(s, float(o) if o is not None else None) for s,o in
                 conn.execute("SELECT battery_level,odometer FROM positions ORDER BY id")],

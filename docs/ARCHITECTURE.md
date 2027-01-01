@@ -302,3 +302,12 @@ engine/history containers set the same explicit `XPENG_USABLE_BATTERY_KWH` in
 their shared environment and make any saved overrides match it. No default
 pack is assumed: without an explicit value, capacity-based estimates remain
 unknown. A damaged engine settings file must be restored rather than ignored.
+
+For existing live or imported sessions, touching endpoints alone do not overlap.
+A safely proven fuller export can update summary times and measured odometer/SoC
+endpoints **in place**. The car, closed interval, two distinct timestamped live
+observations, continuous compatible source samples and their observed boundaries
+must agree. With gaps, parking/stopping ambiguity, active/competing rows or
+insufficient evidence, keep the current record and report the overlap. Raw
+positions and charges, receipt energy, manual cost and location links are never
+replaced. A summary correction is not ownership of the native row.
