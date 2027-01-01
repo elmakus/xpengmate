@@ -422,7 +422,10 @@ class ProviderProxy:
                 {"error": "upstream_unavailable", "error_description": str(exc)},
                 status=502,
             )
-        body = await self._enrich_vehicle_data(body)
+        try:
+            body = await self._enrich_vehicle_data(body)
+        except (ValueError, TypeError, OverflowError):
+            return web.json_response({"error": "invalid_vehicle_data"}, status=502)
         return web.Response(status=200, body=body, content_type="application/json")
 
     async def _enrich_vehicle_data(self, body: bytes) -> bytes:
@@ -445,43 +448,42 @@ class ProviderProxy:
                 value = await self._outside_temp.async_get()
             except Exception:  # noqa: BLE001
                 value = None
-        try:
-            payload = json.loads(body)
-            vehicle = payload["response"] if isinstance(payload.get("response"), dict) else payload
-            for block, measurement in (("drive_state","speed"),("charge_state","battery_level"),
-                                       ("vehicle_state","odometer")):
-                record = vehicle.get(block)
-                if isinstance(record,dict) and record.get(measurement) is not None:
-                    self._note_frame(record.get("timestamp"))
-            changed = False
-            drive = vehicle.get("drive_state")
-            if isinstance(drive,dict):
-                lat,lon,fixed=checked_fix(drive)
-                drive.update(latitude=lat, longitude=lon, native_latitude=lat,
-                             native_longitude=lon, gps_as_of=fixed)
-                changed=True
-            charge = vehicle.get("charge_state")
-            if isinstance(charge, dict) and normalise_charge_state(charge):
+        payload = json.loads(body)
+        if not isinstance(payload, dict):
+            raise ValueError("vehicle_data must be an object")
+        vehicle = payload["response"] if isinstance(payload.get("response"), dict) else payload
+        for block, measurement in (("drive_state","speed"),("charge_state","battery_level"),
+                                   ("vehicle_state","odometer")):
+            record = vehicle.get(block)
+            if isinstance(record,dict) and record.get(measurement) is not None:
+                self._note_frame(record.get("timestamp"))
+        changed = False
+        drive = vehicle.get("drive_state")
+        if isinstance(drive,dict):
+            lat,lon,fixed=checked_fix(drive)
+            drive.update(latitude=lat, longitude=lon, native_latitude=lat,
+                         native_longitude=lon, gps_as_of=fixed)
+            changed=True
+        charge = vehicle.get("charge_state")
+        if isinstance(charge, dict) and normalise_charge_state(charge):
+            changed = True
+        if value is not None:
+            climate = vehicle.get("climate_state")
+            if isinstance(climate, dict):
+                climate["outside_temp"] = value
+                self._last_outside_temp = value
                 changed = True
-            if value is not None:
-                climate = vehicle.get("climate_state")
-                if isinstance(climate, dict):
-                    climate["outside_temp"] = value
-                    self._last_outside_temp = value
+        state = vehicle.get("vehicle_state")
+        if isinstance(state, dict):
+            version = state.get("car_version")
+            if isinstance(version, str):
+                normalised = version.strip()
+                if normalised.upper().startswith("XOS"):
+                    normalised = normalised[3:].strip()
+                if normalised != version:
+                    state["car_version"] = normalised
                     changed = True
-            state = vehicle.get("vehicle_state")
-            if isinstance(state, dict):
-                version = state.get("car_version")
-                if isinstance(version, str):
-                    normalised = version.strip()
-                    if normalised.upper().startswith("XOS"):
-                        normalised = normalised[3:].strip()
-                    if normalised != version:
-                        state["car_version"] = normalised
-                        changed = True
-            return json.dumps(payload).encode() if changed else body
-        except Exception:  # noqa: BLE001
-            return body
+        return json.dumps(payload).encode() if changed else body
 
     def _unauthorized(self) -> "web.Response":
         return web.json_response(
