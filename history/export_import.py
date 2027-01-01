@@ -81,17 +81,22 @@ def _iso(epoch: int) -> str:
 
 
 def _fuller_proof(event, samples, drive, anchors, old):
-    """Two independent timestamped live observations, a complete unbroken raw interval and its edges."""
-    if (len(anchors)!=2 or any(x is None for x in anchors) or anchors[0][0]>=anchors[1][0]
-            or anchors[0][1]>=anchors[1][1] or any(x is None for x in old)):
+    """Require every independent live reading to agree with continuous raw measurements."""
+    if (len(anchors)<2 or any(v is None for _,v in anchors) or
+            anchors[0][0]>=anchors[-1][0] or any(x is None for x in old)):
         return None
-    # Rounded whole-km coincidence is not an identity anchor.
     if drive and (all(Decimal(str(value))%1==0 for _,value in anchors)
                   or abs(Decimal(str(old[1]))-Decimal(str(old[0]))-Decimal(str(old[2])))>Decimal("0.001")):
         return None
-    if (anchors[0][1],anchors[1][1])!=tuple(old[:2]):
+    anchor_values={}
+    for d,value in anchors:
+        timestamp=d.replace(tzinfo=dt.timezone.utc).timestamp()
+        value=Decimal(str(value))
+        if anchor_values.setdefault(timestamp,value)!=value:
+            return None
+    if (anchor_values[min(anchor_values)],anchor_values[max(anchor_values)]) != tuple(Decimal(str(v)) for v in old[:2]):
         return None
-    anchor_values={d.replace(tzinfo=dt.timezone.utc).timestamp(): Decimal(str(v)) for d,v in anchors}
+    traveled=Decimal(0)
     matched=set()
     previous=first=last=before=after=None
     seen_start=seen_end=False
@@ -117,6 +122,14 @@ def _fuller_proof(event, samples, drive, anchors, old):
         value=Decimal(str(value))
         if (previous is not None and not 0<t-previous<=MAX_STEP_SECONDS) or (last is not None and value<last):
             return None
+        if first is None and t != event.start:
+            return None
+        if drive and previous is not None:
+            traveled += Decimal(str(power))*Decimal(str(t-previous))/3600
+            # A whole-km display can quantize its two endpoints by up to one km;
+            # it cannot explain cumulative movement inconsistent with observed speed.
+            if abs((value-first)-traveled)>1:
+                return None
         previous=t
         if t==event.start:
             first=value; seen_start=True
@@ -209,15 +222,22 @@ class Importer:
 
     def _anchors(self, drive, id, start, end, *, lock=False):
         if drive:
-            query = ("SELECT date,odometer FROM positions WHERE drive_id=%s AND car_id=%s "
-                     "AND odometer IS NOT NULL AND date BETWEEN %s AND %s")
-            args = (id, self.store.car_id, start, end)
+            # Enrichment cannot turn an archive reading into independent live evidence.
+            # Older receipts did not distinguish original from imputed odometers.
+            query = """SELECT date,odometer FROM positions p WHERE drive_id=%s AND car_id=%s
+                       AND odometer IS NOT NULL AND date BETWEEN %s AND %s
+                       AND NOT EXISTS (SELECT 1 FROM xpengmate_import m WHERE m.target_id=p.id
+                           AND m.kind IN ('export-derived-odometer','position'))
+                       AND NOT EXISTS (SELECT 1 FROM xpengmate_export_imports r
+                           WHERE upper(r.vin) IN ('',%s)
+                           AND extract(epoch FROM p.date) BETWEEN r.timer_start AND r.timer_end
+                           AND to_jsonb(r)->'verification'->>'odometer_provenance' IS DISTINCT FROM 'tracked')"""
+            args = (id, self.store.car_id, start, end, self.store.vin.upper())
         else:
             query = ("SELECT date,battery_level FROM charges WHERE charging_process_id=%s "
                      "AND battery_level IS NOT NULL AND charger_power>0 AND date BETWEEN %s AND %s")
             args = (id, start, end)
-        return [self.conn.execute(query+" ORDER BY date "+order+",id "+order+" LIMIT 1"+(" FOR SHARE" if lock else ""),args).fetchone()
-                for order in ("ASC","DESC")]
+        return self.conn.execute(query+" ORDER BY date,id"+(" FOR SHARE" if lock else ""),args).fetchall()
 
     def _reconcile(self, event, samples, *, drive):
         start,end = (dt.datetime.fromtimestamp(t,dt.timezone.utc).replace(tzinfo=None) for t in (event.start,event.end))
@@ -271,9 +291,11 @@ class Importer:
                 why="unproved_containment"
             elif start==candidate[1] and end==candidate[2] and drive and (
                     candidate[3] is not None and event.odometer_start is not None and
-                    candidate[3]!=Decimal(str(event.odometer_start)) or
+                    Decimal(str(candidate[3]))!=Decimal(str(event.odometer_start)) or
                     candidate[4] is not None and event.odometer_end is not None and
-                    candidate[4]!=Decimal(str(event.odometer_end))):
+                    Decimal(str(candidate[4]))!=Decimal(str(event.odometer_end)) or
+                    candidate[5] is not None and event.distance_km is not None and
+                    abs(Decimal(str(candidate[5]))-Decimal(str(event.distance_km)))>1):
                 why="equal_window_conflicting_odometer"
             elif start==candidate[1] and end==candidate[2] and not drive and (
                     candidate[3] is not None and event.soc_start is not None and candidate[3]!=event.soc_start
