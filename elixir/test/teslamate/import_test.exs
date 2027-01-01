@@ -30,12 +30,35 @@ defmodule TeslaMate.ImportTest do
     alias TeslaApi.Vehicle.State.VehicleConfig
     alias TeslaMate.Vehicles
     v = %TeslaApi.Vehicle{id: 90, vehicle_id: 91, vin: "SYNTHETIC-TEST-01", display_name: "CSV", vehicle_config: %VehicleConfig{car_type: "model3", trim_badging: "74d", wheel_type: "19"}}
-    assert {:ok, car} = Vehicles.car_for_csv(v)
+    assert {:ok, {car, :created}} = Vehicles.car_for_csv(v)
     assert %{model: "3",trim_badging: "74D",wheel_type: "19"} = car
     assert Repo.preload(car,:settings).settings.suspend_min == 12
-    assert {:ok, same} = Vehicles.car_for_csv(%{v|id: 92,display_name: "old", vehicle_config: %VehicleConfig{car_type: "modelx",wheel_type: "18"}})
+    assert {:ok, {same, :existing}} = Vehicles.car_for_csv(%{v|id: 92,display_name: "old", vehicle_config: %VehicleConfig{car_type: "modelx",wheel_type: "18"}})
     assert {same.id,same.eid,same.name,same.model,same.wheel_type} == {car.id,90,"CSV","3","19"}
     assert {:error,:vehicle_conflict} = Vehicles.car_for_csv(%{v|vin: "OTHER-TEST-000001"})
+  end
+
+  test "a new asleep CSV car fills only empty metadata in its own uninterrupted run" do
+    alias TeslaMate.Vehicles
+    event = %TeslaApi.Vehicle{id: 95, vehicle_id: 96, vin: "SYNTHETIC-NEW-95", state: "asleep"}
+    assert {:ok, {car, :created}} = Vehicles.car_for_csv(event)
+    assert {:ok, {_, :existing}} = Vehicles.car_for_csv(event)
+    event = %{event | state: "online", vehicle_config: %TeslaApi.Vehicle.State.VehicleConfig{car_type: "model3"}}
+    claim = {17, car.id}
+    attrs = %{model: "3", trim_badging: "74D", wheel_type: "from-csv", name: "never changed"}
+    {:ok, _} = Log.update_car(car, %{wheel_type: "owner-edit"})
+
+    for {marker, run, observed} <- [
+          {nil, 17, event}, {{17, car.id + 1}, 17, event}, {claim, 18, event},
+          {claim, 17, %{event | vin: nil}}, {claim, 17, %{event | id: event.id + 1}}
+        ] do
+      Repo.transaction(fn -> Log.fill_csv_metadata(marker, run, car, observed, attrs) end)
+      assert Repo.get!(Car, car.id).model == nil
+    end
+
+    {:ok, refreshed} = Repo.transaction(fn -> Log.fill_csv_metadata(claim, 17, car, event, attrs) end)
+    assert %{model: "3", trim_badging: "74D", wheel_type: "owner-edit", name: nil} = refreshed
+    assert Repo.get!(Car, car.id).wheel_type == "owner-edit"
   end
 
   test "logs drives, charges, states and updates", %{pid: pid} do

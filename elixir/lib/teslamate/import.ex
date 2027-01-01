@@ -31,6 +31,7 @@ defmodule TeslaMate.Import do
     run_id: nil,
     run_timezone: nil,
     run_car_id: nil,
+    registration_claim: nil,
     date_limit: nil,
     date_limit_captured: false,
     car: nil,
@@ -251,12 +252,13 @@ defmodule TeslaMate.Import do
 
                 {:next_state, {:error, reason}, data, {:next_event, :internal, :broadcast}}
 
-              {:ok, car} ->
+              {:ok, car, status} ->
+                claim = if status == :created, do: {data.run_id, car.id}
                 :ok = Checkpoint.set_car(data.run_id, car.id)
                 report = Checkpoint.rejection_report(data.run_id, current_file_ids(data))
 
                 start_import(
-                  %Data{data | run_car_id: car.id, rejection_report: report},
+                  %Data{data | run_car_id: car.id, rejection_report: report, registration_claim: claim},
                   car
                 )
             end
@@ -412,6 +414,7 @@ defmodule TeslaMate.Import do
         run_id: nil,
         run_timezone: nil,
         run_car_id: nil,
+        registration_claim: nil,
         date_limit: nil,
         date_limit_captured: false,
         car: nil,
@@ -747,7 +750,7 @@ defmodule TeslaMate.Import do
 
     {:ok, veh} = start_vehicle(car, data)
 
-    {:keep_state, %Data{data | car: car, pids: %{veh: veh, api: api}},
+    {:keep_state, %Data{data | car: car, registration_claim: nil, pids: %{veh: veh, api: api}},
      {:next_event, :internal, :broadcast}}
   end
 
@@ -757,6 +760,7 @@ defmodule TeslaMate.Import do
       car: car,
       import?: true,
       import_run_id: data.run_id,
+      registration_claim: data.registration_claim,
       deps_api: {FakeApi, {:global, {__MODULE__, :api, data.run_id, car.id}}}
     )
   end
@@ -937,7 +941,7 @@ defmodule TeslaMate.Import do
 
       {:vehicle, vehicle} ->
         case TeslaMate.Vehicles.car_for_csv(vehicle) do
-          {:ok, car} -> {:ok, import_car(car)}
+          {:ok, {car, status}} -> {:ok, import_car(car), status}
           {:error, reason} -> {:error, reason, report}
         end
     end

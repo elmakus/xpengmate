@@ -36,6 +36,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
               retry_after: nil,
               import?: false,
               import_run_id: nil,
+              registration_claim: nil,
               # Interval in ms between periodic position inserts while :online / :charging.
               # Set in init/1; overridable via the :store_position_interval start option (tests).
               store_position_interval: nil,
@@ -300,6 +301,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       deps: deps,
       import?: Keyword.get(opts, :import?, false),
       import_run_id: import_run_id,
+      registration_claim: Keyword.get(opts, :registration_claim),
       store_position_interval: Keyword.get(opts, :store_position_interval, :timer.minutes(5))
     }
 
@@ -2182,7 +2184,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
       Repo.transaction(fn ->
         car =
           if is_integer(data.import_run_id) do
-            data.car
+            Log.fill_csv_metadata(data.registration_claim, data.import_run_id, data.car, vehicle, attrs)
           else
             {:ok, car} = call(data.deps.log, :update_car, [data.car, attrs, opts])
             car
@@ -2220,6 +2222,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
      %{
        data
        | car: car,
+         registration_claim: nil,
          last_state_change: since,
          state_row_started: last_state_change,
          initial_fetch?: false

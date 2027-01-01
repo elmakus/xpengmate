@@ -317,7 +317,7 @@ defmodule TeslaMate.Vehicles do
       end
 
     identity = %{vin: vehicle.vin, vid: vehicle.vehicle_id, eid: vehicle.id}
-    Log.car_for_csv(Map.merge(attrs, identity), default_settings(vehicle))
+    Log.register_csv_car(Map.merge(attrs, identity), default_settings(vehicle))
   end
 
   @spec create_or_update(TeslaApi.Vehicle.t()) :: {:ok, Car.t()} | {:error, Ecto.Changeset.t()}
