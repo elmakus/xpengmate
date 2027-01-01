@@ -6,12 +6,12 @@ sidebar_label: Development and Contributing
 
 ## Requirements
 
-TeslaMate officially supports the versions listed below. In general, TeslaMate aims to stay compatible with the last three major Erlang and Postgres releases and the last three minor Elixir releases. At the moment, OTP 28+ is a hard requirement, so Elixir support is currently limited to versions that support OTP 28+ (Elixir v1.19 and v1.20).
+These development notes originate with TeslaMate. In the XPENG fork, do not use production providers or real vehicle data to qualify changes. In general, TeslaMate aims to stay compatible with the last three major Erlang and Postgres releases and the last three minor Elixir releases. At the moment, OTP 28+ is a hard requirement, so Elixir support is currently limited to versions that support OTP 28+ (Elixir v1.19 and v1.20).
 When contributing, please use the versions listed below, which match those used in official TeslaMate distributions.
 
-- **Elixir** >= 1.20.3-otp-29
+- **Elixir** = 1.20.4-otp-29 for release qualification
 - **Postgres** >= 18.0
-- **Grafana** = 13.2.3
+- **Grafana** = 13.4.1
 - An **MQTT broker** e.g. mosquitto (_optional_)
 - **NodeJS** >= 22.22.0
 
@@ -93,57 +93,15 @@ To ensure a commit passes CI you should run `mix ci` locally, which executes the
 - Check for unused dependencies (`mix deps.unlock --check-unused`)
 - Run all tests (`mix test --raise`)
 
-### Testing with our CI which builds the Docker images automatically per PR
+### Testing the fork
 
-Our CI automatically builds the Docker images for each PR (only for repo own PRs, not for external PRs). To test the changes introduce by a PR you can edit your docker-compose.yml file as follows (replace `pr-3836` with the PR number):
+Use isolated databases and a synthetic corpus. Run the Elixir and guarded engine/history suites, including the database-backed cases. The Rust CLI has its own locked offline tests; this fork does not publish an SQLx service. Local verification exports images without registry login or publication. A green or skipped pull-request status is not a released image.
 
-For TeslaMate:
+## Making changes to Grafana dashboards
 
-```yml
-teslamate:
-  # image: teslamate/teslamate:latest
-  image: ghcr.io/teslamate-org/teslamate:pr-3836
-```
+Work on the exact fork image from a clean source checkout and a disposable data volume, not a mutable TeslaMate edge image. Test an existing synthetic Grafana volume as well as a new one. Keep the datasource UID and all three folder UIDs stable. Do not use customer screenshots, install an unsigned plugin, or change global access settings.
 
-For Grafana:
-
-```yml
-grafana:
-  # image: teslamate/grafana:latest
-  image: ghcr.io/teslamate-org/teslamate/grafana:pr-3836
-```
-
-## Making Changes to Grafana Dashboards
-
-Use **`teslamate/grafana:edge`** for local dashboard work. Export JSON as Grafana saves it into `./grafana/dashboards/`.
-
-```yml
-services:
-  grafana:
-    image: teslamate/grafana:edge
-    environment:
-      - DATABASE_USER=postgres
-      - DATABASE_PASS=postgres
-      - DATABASE_NAME=teslamate_dev
-      - DATABASE_HOST=host.docker.internal
-    ports:
-      - 3000:3000
-    volumes:
-      - grafana-data:/var/lib/grafana
-
-volumes:
-  grafana-data:
-```
-
-_(on Linux use the actual IP address of the host as `DATABASE_HOST` instead of `host.docker.internal`)_
-
-```bash
-docker compose up grafana
-```
-
-Open [http://localhost:3000](http://localhost:3000) (`admin` / `admin`), edit the dashboard, then **Export** → **Export as code**. Under **Advanced options**, set **Model** to **Classic** (not **V2 Resource**), then **Download file** into `./grafana/dashboards/`.
-
-When making larger changes to Grafana Dashboards please include updated screenshots (1920x1080 @ x2, Grafana running in Kiosk mode) in `./website/static/screenshots`. Ensure to blur sensitive information.
+Render every panel in the pinned Grafana version, scroll the full dashboard and preserve its default variable values. Save and export **Classic** JSON (not V2 Resource). Remove the local server's top-level numeric id, keep the existing dashboard version and final newline. Verify functional SQL separately from mechanical pluginVersion/option migration. For major visual changes use synthetic kiosk screenshots at 1920×1080, 2×. The dashboard browser’s rendered fields and real datasource query result must agree; parsing JSON alone is not proof.
 
 ## Best Practices
 

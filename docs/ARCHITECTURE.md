@@ -227,21 +227,17 @@ system prompt tells the model so.
 * **Daily sync**: `ops/xpengmate-history.cron` (or the systemd timer beside it)
   POSTs to the history service at 03:30 and appends to `history-sync.log`. The import is idempotent, so a failed or repeated run
   converges.
-* **Export enrichment**: EVConduit's GPS logger records where the car was but
-  not how full it was; XPENG's data export is the mirror image. When
-  `XPENG_EXPORT_ZIP` names a zip (or a directory, newest zip wins), the importer
-  joins them by exact second and fills `positions.battery_level`, `odometer`,
-  `ideal/est_battery_range_km`, then re-derives each drive's start/end range.
-  On the reference car that covered 24,150 of 25,249 positions (95.6%).
+* **Export enrichment**: eligible observations can gain SOC, odometer and
+  estimated remaining range without creating coordinates, turning a display
+  estimate into a standardized range, or replacing a better measured value.
 * **EVConduit data API (`mode=api`)**: `history/xpeng_api.py` consumes the
   versioned, cursor-paged `/api/v1/xpeng` surface (trips, charges, positions,
   tyre pressures, charge curves, state spans) with a per-key rate limit; the
   importer pages every collection to the end, so an API key now gets the full
   history without database access or manual export downloads.
-* **Derived-column backfill**: `backfill_teslamate.py` fills the TeslaMate
-  columns the historical import leaves empty (rated ranges, charger phases,
-  efficiency, positions.drive_id, geocoded addresses) from the exports,
-  positions and Nominatim, so the energy/capacity/location panels have data.
+* **Derived-column backfill**: links eligible observations within the same car
+  and session; reverse geocoding is separately opt-in. Missing rated range,
+  charger hardware and capacity evidence stay unknown.
 * **Outside temperature**: the engine's relay replaces
   `climate_state.outside_temp` with a configurable Home Assistant sensor, which
   TeslaMate then stores per position.

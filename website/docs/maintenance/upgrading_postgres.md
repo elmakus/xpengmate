@@ -1,33 +1,12 @@
 ---
-title: Upgrading PostgreSQL to a new major version
+title: PostgreSQL major-version changes
 sidebar_label: Upgrading PostgreSQL
 ---
 
-1. Create a [backup](backup.mdx)
-2. Stop all TeslaMate containers
+**An application update to XPengMate 4.6 is not a request to upgrade the production database.** Keep existing PG18 data and its configured PostgreSQL 18 image or package together. Never mount the same data directory into a different major or discard a prior volume as an upgrade step.
 
-   ```bash
-   docker compose down
-   ```
+Stop all writers, including the logger, history/scheduled imports and migrations. Create a custom-format database backup with compatible tools, verify its hash, and restore it into a separate empty instance with compatible pg_restore. Preserve the original instance and volume for rollback. Compare schema, migration ledger, receipt ownership, record counts and booked costs, then verify the application and Grafana on the clone. Resume writers only after a separately approved cutover.
 
-3. Delete the database volume. **Be careful**, this will delete all your previously recorded data! Make sure that your backup can be restored before you start.
+The development PostgreSQL 19 service has its own state directory. Pin the existing NixOS PostgreSQL major explicitly; do not increase system.stateVersion to force a migration. The Nix plain-SQL restore helper uses an explicit isolated target and verified SHA-256, and does not restart the live service.
 
-   ```bash
-   docker volume rm "$(basename "$PWD")_teslamate-db"
-   ```
-
-4. Change the postgres version and ensure your volume mount is [configured correctly](https://hub.docker.com/_/postgres#pgdata) in docker-compose.yml and start the container
-
-   ```yml {2}
-   database:
-     image: postgres:18-trixie
-     ...
-     volumes:
-       - teslamate-db:/var/lib/postgresql
-   ```
-
-   ```bash
-   docker compose up -d database
-   ```
-
-5. [Restore](restore.mdx) the backup
+See the repository’s docs/UPGRADE_4_6.md for the application migrations and rollback guardrails.

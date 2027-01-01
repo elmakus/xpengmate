@@ -7,7 +7,7 @@ The MQTT function within TeslaMate allows useful values to be published to an MQ
 
 ## MQTT Topics
 
-Vehicle data will be published to the following topics:
+The table describes the inherited protocol; availability depends on the actual XPENG source. XPengMate does **not** add a retained VIN topic. It does not treat missing values as measured zeros.
 
 | Topic                                                  | Example                                                                                     | Description                                                                           |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
