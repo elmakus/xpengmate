@@ -112,3 +112,42 @@ class PublishProcessTests(unittest.TestCase):
 
     def test_collision_has_one_winner_and_cannot_replace_it(self):
         self.assertEqual(self.race(["a.zip","a.zip"],[b"one",b"two"]),{"new","conflict"})
+
+
+def _publication_child(root,after,pipe):
+    from export_inbox import publish,stage_batch
+    from hashlib import sha256
+    import os
+    from unittest.mock import patch
+    actual=os.rename
+    def paused(src,dst):
+        if after:
+            actual(src,dst)
+        pipe.send(True)
+        pipe.recv()
+        if not after:
+            actual(src,dst)
+    with stage_batch(root) as stage:
+        contents=archive()
+        (stage/"a.zip").write_bytes(contents)
+        with patch("export_inbox.os.rename",paused):
+            publish(root,stage,[dict(name="a.zip",sha256=sha256(contents).hexdigest(),size=len(contents))])
+
+
+class PublishCrashTests(unittest.TestCase):
+    def test_actual_process_death_on_either_side_of_single_publication_point(self):
+        import multiprocessing as mp
+        from export_inbox import clean_stages
+        ctx=mp.get_context("spawn")
+        for after in (False,True):
+            with tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);a,b=ctx.Pipe()
+                process=ctx.Process(target=_publication_child,args=(root,after,b));process.start()
+                try:
+                    self.assertTrue(a.poll(10));self.assertTrue(a.recv())
+                    process.kill();process.join(10)
+                finally:
+                    if process.is_alive():process.terminate();process.join()
+                clean_stages(root)
+                self.assertEqual(len(list(server.committed_files(root))),int(after))
+                self.assertEqual(list(root.glob(".stage-*")),[])
