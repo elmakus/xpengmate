@@ -463,14 +463,14 @@
       "options": {
         "cellHeight": "sm",
         "showHeader": true,
+        "showRowNumbers": false,
         "sortBy": [
           {
             "desc": true,
             "displayName": "Date"
           }
         ],
-        "zebraStriping": false,
-        "showRowNumbers": false
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [

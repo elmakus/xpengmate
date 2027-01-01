@@ -729,7 +729,7 @@
                 "id": "links",
                 "value": [
                   {
-                    "targetBlank": false,
+                    "targetBlank": true,
                     "title": "Create or edit geo-fence",
                     "url": "${base_url:raw}/geo-fences/${__data.fields.start_path}"
                   }
@@ -755,7 +755,7 @@
                 "id": "links",
                 "value": [
                   {
-                    "targetBlank": false,
+                    "targetBlank": true,
                     "title": "Create or edit geo-fence",
                     "url": "${base_url:raw}/geo-fences/${__data.fields.end_path}"
                   }
@@ -1253,9 +1253,9 @@
       "options": {
         "cellHeight": "sm",
         "showHeader": true,
+        "showRowNumbers": false,
         "sortBy": [],
-        "zebraStriping": false,
-        "showRowNumbers": false
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -1369,8 +1369,8 @@
         "cellHeight": "sm",
         "enablePagination": true,
         "showHeader": true,
-        "zebraStriping": false,
-        "showRowNumbers": false
+        "showRowNumbers": false,
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [

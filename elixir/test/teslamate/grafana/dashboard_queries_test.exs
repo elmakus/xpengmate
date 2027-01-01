@@ -6,7 +6,7 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
 
   # Keep #5438's indexed car/date lookup and require the measured value, not
   # an unrelated standardized range. Check blocks independently across CTEs.
-  @latest_position_block ~r/from positions\b(?:(?!\bfrom\b).)*?order by date desc(?:(?!\bfrom\b).)*?limit 1\b/
+  @latest_position_block ~r/from positions\b(?:(?!\bfrom\b).)*?order by (?:\w+\.)?date desc(?:(?!\bfrom\b).)*?limit 1\b/
 
   # The energy integration falls back to charger_power when phase detection
   # fails (#5558). Power expressions built on the determine_phases variable
@@ -85,9 +85,19 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
       query = hd(panel["targets"])["rawSql"] |> normalize()
       [block | _] = Regex.run(@latest_position_block, query)
       assert block =~ ~r/\bcar_id\s*=/
-      for column <- columns, do: assert(block =~ "#{column} is not null")
+      assert measured_block?(block, columns)
       refute block =~ "ideal_battery_range_km is not null"
     end
+  end
+
+  test "battery health takes latest measured usable SOC, not an unrelated odometer" do
+    raw = File.read!(Path.join(@dashboard_directory, "battery-health.json")) |> Jason.decode!()
+    query = Enum.find(raw["panels"], &(&1["id"] == 25)) |> Map.fetch!("targets") |> hd() |> Map.fetch!("rawSql")
+    [block | _] = Regex.run(@latest_position_block, normalize(query))
+    assert block =~ ~r/\bcar_id\s*=/
+    assert measured_block?(block, ["usable_battery_level"])
+    refute measured_block?(String.replace(block, "usable_battery_level is not null", "odometer is not null"), ["usable_battery_level"])
+    assert unfiltered_latest_position_blocks("SELECT date FROM positions p WHERE p.car_id = 1 ORDER BY p.date DESC, p.id DESC LIMIT 1") != []
   end
 
   test "detector ignores positions queries with a larger limit" do
@@ -198,6 +208,10 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
     |> String.replace(~r/\s+/, " ")
   end
 
+  defp measured_block?(block, columns) do
+    block =~ ~r/\bcar_id\s*=/ and Enum.all?(columns, &String.contains?(block, "#{&1} is not null"))
+  end
+
   defp unfiltered_latest_position_blocks(query) do
     normalized =
       query
@@ -210,7 +224,7 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
     |> Enum.reject(fn block ->
       Regex.match?(~r/\bcar_id\s*=/, block) and
         Regex.match?(
-          ~r/(?:\b(?:ideal_battery_range_km|battery_level|odometer|inside_temp|outside_temp)|\$\{preferred_range\}_battery_range_km) is not null/,
+          ~r/(?:\b(?:ideal_battery_range_km|usable_battery_level|battery_level|odometer|inside_temp|outside_temp)|\$\{preferred_range\}_battery_range_km) is not null/,
           block
         )
     end)

@@ -1421,8 +1421,8 @@
         },
         "showUnfilled": true,
         "sizing": "auto",
-        "valueMode": "color",
-        "textMode": "auto"
+        "textMode": "auto",
+        "valueMode": "color"
       },
       "pluginVersion": "13.4.1",
       "targets": [

@@ -432,8 +432,8 @@
         },
         "showUnfilled": true,
         "sizing": "auto",
-        "valueMode": "color",
-        "textMode": "auto"
+        "textMode": "auto",
+        "valueMode": "color"
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -528,8 +528,8 @@
         },
         "showUnfilled": true,
         "sizing": "auto",
-        "valueMode": "color",
-        "textMode": "auto"
+        "textMode": "auto",
+        "valueMode": "color"
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -644,14 +644,14 @@
       "options": {
         "cellHeight": "sm",
         "showHeader": true,
+        "showRowNumbers": false,
         "sortBy": [
           {
             "desc": true,
             "displayName": "Date"
           }
         ],
-        "zebraStriping": false,
-        "showRowNumbers": false
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -767,7 +767,7 @@
                 "id": "links",
                 "value": [
                   {
-                    "targetBlank": false,
+                    "targetBlank": true,
                     "title": "",
                     "url": "${base_url:raw}/geo-fences/${__data.fields.path}"
                   }
@@ -897,8 +897,8 @@
       "options": {
         "cellHeight": "sm",
         "showHeader": true,
-        "zebraStriping": false,
-        "showRowNumbers": false
+        "showRowNumbers": false,
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -1022,7 +1022,7 @@
                 "id": "links",
                 "value": [
                   {
-                    "targetBlank": false,
+                    "targetBlank": true,
                     "title": "",
                     "url": "${base_url:raw}/geo-fences/${__data.fields.id.numeric:raw}/edit"
                   }
@@ -1060,8 +1060,8 @@
       "options": {
         "cellHeight": "sm",
         "showHeader": true,
-        "zebraStriping": false,
-        "showRowNumbers": false
+        "showRowNumbers": false,
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [

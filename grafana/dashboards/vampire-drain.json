@@ -472,8 +472,8 @@
       "options": {
         "cellHeight": "sm",
         "showHeader": true,
-        "zebraStriping": false,
-        "showRowNumbers": false
+        "showRowNumbers": false,
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [

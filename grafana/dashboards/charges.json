@@ -676,7 +676,7 @@
                 "id": "links",
                 "value": [
                   {
-                    "targetBlank": false,
+                    "targetBlank": true,
                     "title": "Set Cost",
                     "url": "${base_url:raw}/charge-cost/${__data.fields.id.numeric}"
                   }
@@ -730,7 +730,7 @@
                 "id": "links",
                 "value": [
                   {
-                    "targetBlank": false,
+                    "targetBlank": true,
                     "title": "Create or edit geo-fence",
                     "url": "${base_url:raw}/geo-fences/${__data.fields.path}"
                   }
@@ -1163,7 +1163,9 @@
       "options": {
         "cellHeight": "sm",
         "showHeader": true,
-        "sortBy": []
+        "showRowNumbers": false,
+        "sortBy": [],
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -1276,7 +1278,9 @@
       "options": {
         "cellHeight": "sm",
         "enablePagination": true,
-        "showHeader": true
+        "showHeader": true,
+        "showRowNumbers": false,
+        "zebraStriping": false
       },
       "pluginVersion": "13.4.1",
       "targets": [
@@ -1288,7 +1292,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  cp.id AS \"Charging Process ID\",\n  cp.start_date,\n  cp.end_date,\n  cp.charge_energy_added,\n  cp.charge_energy_used,\n  (\n    SELECT c.battery_level\n    FROM charges c\n    WHERE c.charging_process_id = cp.id\n    ORDER BY c.date ASC\n    LIMIT 1\n  ) AS start_battery_level,\n  cp.end_battery_level,\n  cp.duration_min\nFROM charging_processes cp\nWHERE cp.car_id = $car_id AND cp.end_date IS NULL\nORDER BY cp.start_date DESC\n",
+          "rawSql": "SELECT\n  cp.id AS \"Charging Process ID\",\n  cp.start_date,\n  cp.end_date,\n  cp.charge_energy_added,\n  cp.charge_energy_used,\n  (\n    -- OFFSET 0 keeps the lookup on the charging_process_id index; without it the planner walks charges in date order from the oldest row\n    SELECT s.battery_level\n    FROM (\n      SELECT c.id, c.battery_level, c.date\n      FROM charges c\n      WHERE c.charging_process_id = cp.id\n      OFFSET 0\n    ) s\n    ORDER BY s.date ASC, s.id ASC\n    LIMIT 1\n  ) AS start_battery_level,\n  cp.end_battery_level,\n  cp.duration_min\nFROM charging_processes cp\nWHERE cp.car_id = $car_id AND cp.end_date IS NULL\nORDER BY cp.start_date DESC, cp.id DESC\n",
           "refId": "A",
           "sql": {
             "columns": [
