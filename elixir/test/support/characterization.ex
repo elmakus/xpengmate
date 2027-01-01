@@ -719,6 +719,10 @@ defmodule TeslaMate.Characterization do
          migration_delay: 0}
       )
 
+    # All startup car publishes have crossed the synchronous publisher boundary.
+    :sys.get_state(subscriber)
+    assert_startup_car_topics!(take_startup_car_topics([]), car.id)
+
     vehicle_spec =
       {Vehicle,
        name: vehicle,
@@ -805,7 +809,8 @@ defmodule TeslaMate.Characterization do
     :sys.get_state(subscriber)
     :ok = stop_supervised(:"#{VehicleSubscriber}#{car.id}")
 
-    mqtt = drain_mqtt(%{}, car)
+    # The validated healthy cleanup has always been part of the per-scenario stream.
+    mqtt = drain_mqtt(%{"teslamate/cars/$car/healthy" => [""]}, car)
     flush_notifications()
 
     capture = %{"database" => dump_db(car), "mqtt" => mqtt}
@@ -1522,6 +1527,24 @@ defmodule TeslaMate.Characterization do
   defp actual_value("positions", car), do: count_rows("positions", "TRUE", [car.id])
 
   ## Capture
+
+  defp take_startup_car_topics(acc) do
+    receive do
+      {MqttPublisherMock, {:publish, "teslamate/cars/" <> _ = topic, payload, opts}} ->
+        take_startup_car_topics([{topic, payload, opts} | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  @doc false
+  def assert_startup_car_topics!(messages, car_id) do
+    expected =
+      for topic <- ~w(healthy latitude longitude location),
+          do: {"teslamate/cars/#{car_id}/#{topic}", "", [retain: true, qos: 1]}
+
+    assert messages == expected, "unexpected retained MQTT startup cleanup: #{inspect(messages)}"
+  end
 
   defp drain_mqtt(acc, car) do
     receive do
