@@ -1,7 +1,7 @@
 # Position index migrations
 
-Run one XPengMate web/migration process during an upgrade. The acquired-position index
-(`positions_car_id_gps_as_of_index`) is created and dropped concurrently to let
+Run one XPengMate web/migration process during an upgrade. The acquired-position and latest-observation indexes
+(`positions_car_id_gps_as_of_index`, `positions_car_id_date_index`) are created and dropped concurrently to let
 telemetry writers proceed. Adding the coordinate columns and constraints is still
 transactional and may briefly lock the table. Concurrent builds still scan data
 and can wait for other transactions; schedule large installations accordingly.
