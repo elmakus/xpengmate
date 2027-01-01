@@ -125,7 +125,11 @@ def enrich(store: Any, paths: str | list[str]) -> int:
                 writer.execute("""
                     UPDATE positions SET battery_level=coalesce(battery_level,%s),
                         odometer=coalesce(odometer,%s), est_battery_range_km=coalesce(est_battery_range_km,%s)
-                    WHERE id=%s AND car_id=%s""", (*values, ident, store.car_id))
+                    WHERE id=%s AND car_id=%s AND odometer IS NOT DISTINCT FROM %s""", (*values, ident, store.car_id, old[1]))
                 matched += writer.rowcount
+                if writer.rowcount and old[1] is None and values[1] is not None:
+                    writer.execute("""INSERT INTO xpengmate_import(kind,source_key,target_id)
+                        VALUES ('export-derived-odometer',%s,%s) ON CONFLICT(kind,source_key) DO NOTHING""",
+                        (f"{store.vin.upper()}:{ident}",ident))
     store.checkpoint()
     return matched

@@ -18,6 +18,7 @@ class EnrichmentTests(unittest.TestCase):
                 id int primary key, car_id int, date timestamp, drive_id int, battery_level int,
                 usable_battery_level int, odometer numeric, est_battery_range_km numeric,
                 ideal_battery_range_km numeric)""")
+            conn.execute("CREATE TEMP TABLE xpengmate_import(kind text,source_key text,target_id bigint,PRIMARY KEY(kind,source_key))")
             conn.execute("CREATE TEMP TABLE drives (id int primary key, car_id int, start_date timestamp, end_date timestamp, start_km numeric, end_km numeric, start_ideal_range_km numeric, end_ideal_range_km numeric, start_rated_range_km numeric, end_rated_range_km numeric)")
             conn.execute("INSERT INTO drives(id,car_id,start_date,end_date,start_km) VALUES (1,1,to_timestamp(990),to_timestamp(1010),100.01)")
             conn.execute("""INSERT INTO positions(id,car_id,date,drive_id,odometer) VALUES
@@ -34,6 +35,8 @@ class EnrichmentTests(unittest.TestCase):
                 conn.execute("SELECT battery_level,odometer FROM positions ORDER BY id")],
                 [(22,99.99),(22,None),(None,None),(22,30),(None,None)])
             self.assertEqual(enrich(store, str(source)), 0)
+            self.assertEqual(conn.execute("SELECT kind,source_key,target_id FROM xpengmate_import").fetchall(),
+                             [("export-derived-odometer","A:4",4)])
             self.assertEqual(float(conn.execute("SELECT start_km FROM drives").fetchone()[0]),100.01)
 
     def test_exact_disputed_soc_is_not_replaced_by_agreeing_neighbors(self):
