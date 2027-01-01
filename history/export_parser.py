@@ -100,7 +100,7 @@ def _clean_speed(value: float | None) -> float | None:
 
 
 def _clean_soc(value: float | None) -> int | None:
-    if value is None or value < 0 or value >= SOC_SNA:
+    if value is None or not 0 <= value <= 100:
         return None
     return int(round(value))
 
@@ -382,6 +382,14 @@ class Charge:
         return max(0, self.end - self.start)
 
     @property
+    def full_input_kwh(self):
+        return self.energy_input_kwh if self.duration_seconds > 0 and round(self.input_seconds-self.duration_seconds, 6) == 0 else None
+
+    @property
+    def full_pack_kwh(self):
+        return self.energy_dc_kwh if self.duration_seconds > 0 and round(self.pack_seconds-self.duration_seconds, 6) == 0 else None
+
+    @property
     def mean_power_kw(self) -> float:
         return round(self.power_sum / self.power_samples, 2) if self.power_samples else 0.0
 
@@ -572,7 +580,7 @@ def _segment(zip_path: str, samples) -> ExportData:
                 if previous_pack is not None and power_kw is not None:
                     pending_pack -= previous_pack * elapsed / 3600
                     pending_seconds += elapsed
-                if previous_input is not None and charge_power is not None:
+                if previous_input is not None and charging and charge_power is not None:
                     charge_energy_input += previous_input * elapsed / 3600
                     charge.input_seconds += elapsed
             if charging:
