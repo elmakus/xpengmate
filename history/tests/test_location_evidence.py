@@ -32,6 +32,11 @@ class LocationEvidenceTests(unittest.TestCase):
         store.remember("position",store.vin+":"+when.isoformat(),p);store.conn.commit()
         return p
 
+    def test_backfill_matches_one_car_case_insensitively(self):
+        back=Backfill(self.dsn,self.vin.lower(),80)
+        try: self.assertEqual(back.car_id,self.a)
+        finally: back.conn.close()
+
     def test_stale_foreign_and_tied_gps_not_attached(self):
         t=self.now
         before=self.point(self.store,t-dt.timedelta(hours=2));self.point(self.other,t+dt.timedelta(minutes=1))
