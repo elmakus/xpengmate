@@ -60,8 +60,8 @@ COPY grafana/dashboards/*.json /dashboards/
 # The build context comes from a filesystem with restrictive modes, and
 # BuildKit's COPY preserves them; Grafana runs as `grafana` and must be able to
 # read the provisioning files. Normalise before dropping back.
-RUN chmod -R a+rX /etc/grafana/provisioning /dashboards /dashboards_internal \
-    /dashboards_reports /usr/share/grafana/public/build/img /usr/share/grafana/public/img /usr/share/doc/teslamate
+RUN chmod -R a+rX /dashboards /dashboards_internal /dashboards_reports /usr/share/doc/teslamate && \
+    chmod a+r /etc/grafana/provisioning/datasources/datasource.yml /etc/grafana/provisioning/dashboards/dashboards.yml
 
 USER grafana
 
