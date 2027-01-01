@@ -38,3 +38,14 @@ class SetupContract(unittest.TestCase):
             path=pathlib.Path(tmp)/"engine.json"
             self.assertEqual(runtime.write_runtime(str(path),{}),{})
             self.assertFalse(path.exists())
+
+
+class SimulationContractTests(unittest.TestCase):
+    def test_setup_simulation_requires_actual_recording_file(self):
+        from xpeng_engine.config import Config,ConfigError
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as temp:
+            path=Path(temp)/"telemetry.jsonl"
+            with self.assertRaises(ConfigError):Config(source="setup",simulate=True,simulate_file=str(path)).validate()
+            path.touch();Config(source="setup",simulate=True,simulate_file=str(path)).validate()
