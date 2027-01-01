@@ -212,7 +212,9 @@ defmodule TeslaMate.SettingsTest do
         assert {:error, %Postgrex.Error{}} =
                  Repo.query(
                    "UPDATE car_settings SET usable_kwh_new=$1::text::numeric WHERE id=$2",
-                   [raw, stored.id], mode: :savepoint)
+                   [raw, stored.id],
+                   mode: :savepoint
+                 )
       end
     end
 

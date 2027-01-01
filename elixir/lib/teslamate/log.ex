@@ -112,14 +112,37 @@ defmodule TeslaMate.Log do
 
   # Only the creator carries this in-memory capability. It is never restored
   # from a VIN, date, or checkpoint. Keep recorder-only settings on its car.
-  def fill_csv_metadata({run, id, registered_eid}, run, %Car{id: id} = car, %TeslaApi.Vehicle{state: "online", vehicle_config: %TeslaApi.Vehicle.State.VehicleConfig{}} = vehicle, attrs)
+  def fill_csv_metadata(
+        {run, id, registered_eid},
+        run,
+        %Car{id: id} = car,
+        %TeslaApi.Vehicle{
+          state: "online",
+          vehicle_config: %TeslaApi.Vehicle.State.VehicleConfig{}
+        } = vehicle,
+        attrs
+      )
       when is_integer(run) and is_integer(id) do
     with {:ok, vid} when is_integer(vid) <- Ecto.Type.cast(:integer, vehicle.vehicle_id),
          %Car{eid: ^registered_eid, vid: ^vid, vin: vin} = locked when vin == vehicle.vin <-
            Repo.one(from c in Car, where: c.id == ^id, lock: "FOR UPDATE") do
-      fields = [:model, :trim_badging, :marketing_name, :wheel_type, :spoiler_type, :exterior_color]
-      additions = for key <- fields, Map.get(locked, key) in [nil, ""],
-                      value = Map.get(attrs, key), is_binary(value) and value != "", into: %{}, do: {key, value}
+      fields = [
+        :model,
+        :trim_badging,
+        :marketing_name,
+        :wheel_type,
+        :spoiler_type,
+        :exterior_color
+      ]
+
+      additions =
+        for key <- fields,
+            Map.get(locked, key) in [nil, ""],
+            value = Map.get(attrs, key),
+            is_binary(value) and value != "",
+            into: %{},
+            do: {key, value}
+
       if additions != %{}, do: locked |> Car.changeset(additions) |> Repo.update!()
       Map.merge(car, Map.take(Map.merge(locked, additions), fields))
     else
@@ -680,6 +703,7 @@ defmodule TeslaMate.Log do
     Repo.transaction(fn ->
       # A driver may enter an invoice while recording is still open.
       charge = Repo.one!(from c in ChargingProcess, where: c.id == ^id, lock: "FOR UPDATE")
+
       case finalize_charge(charge) do
         {:ok, updated} -> updated
         {:error, reason} -> Repo.rollback(reason)
@@ -886,22 +910,36 @@ defmodule TeslaMate.Log do
   defp put_cost(stats, %ChargingProcess{} = cp) do
     cost =
       case {stats, cp} do
-        {%{fast_charger_type: "Tesla" <> _}, %{car: %Car{settings: %CarSettings{free_supercharging: true}}}} -> 0.0
-        {_, %{geofence: %GeoFence{cost_per_unit: nil, session_fee: fee}}} -> fee
-        {_, %{geofence: %GeoFence{cost_per_unit: %Decimal{coef: 0}, session_fee: fee}}} -> fee || 0
+        {%{fast_charger_type: "Tesla" <> _},
+         %{car: %Car{settings: %CarSettings{free_supercharging: true}}}} ->
+          0.0
+
+        {_, %{geofence: %GeoFence{cost_per_unit: nil, session_fee: fee}}} ->
+          fee
+
+        {_, %{geofence: %GeoFence{cost_per_unit: %Decimal{coef: 0}, session_fee: fee}}} ->
+          fee || 0
+
         {_, %{geofence: %GeoFence{billing_type: kind, cost_per_unit: rate, session_fee: fee}}}
-            when kind in [:per_kwh, :per_minute] ->
+        when kind in [:per_kwh, :per_minute] ->
           quantity =
             case {kind, stats[:charge_energy_used]} do
               {:per_kwh, %Decimal{coef: n, sign: 1} = kwh} when is_integer(n) ->
                 # Match the two decimal places stored and shown by the cost editor.
                 Decimal.round(kwh, 2, :half_up)
-              {:per_kwh, kwh} -> kwh
-              {:per_minute, _} -> stats[:duration_min]
+
+              {:per_kwh, kwh} ->
+                kwh
+
+              {:per_minute, _} ->
+                stats[:duration_min]
             end
+
           with %Decimal{} = total <- ChargingProcess.rate_total(rate, quantity),
-            do: Decimal.add(total, fee || 0)
-        _ -> nil
+               do: Decimal.add(total, fee || 0)
+
+        _ ->
+          nil
       end
 
     Map.put(stats, :cost, cost)

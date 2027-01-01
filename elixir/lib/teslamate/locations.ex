@@ -44,14 +44,18 @@ defmodule TeslaMate.Locations do
     %GlobalSettings{language: lang} = Settings.get_global_settings!()
 
     case nominatim(fn -> @geocoder.reverse_lookup(lat, lng, lang) end) do
-      {:ok, %{osm_id: id, osm_type: type} = attrs} when is_integer(id) and id > 0 and type in ["way","relation","node"] ->
+      {:ok, %{osm_id: id, osm_type: type} = attrs}
+      when is_integer(id) and id > 0 and type in ["way", "relation", "node"] ->
         case Repo.get_by(Address, osm_id: id, osm_type: type) do
           %Address{} = address -> {:ok, address}
           nil -> create_address(attrs)
         end
 
-      {:ok, _unknown} -> {:error, :no_osm_identity}
-      {:error, reason} -> {:error, reason}
+      {:ok, _unknown} ->
+        {:error, :no_osm_identity}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -145,7 +149,8 @@ defmodule TeslaMate.Locations do
 
         :skip
 
-      {:error, :no_osm_identity} -> :skip
+      {:error, :no_osm_identity} ->
+        :skip
 
       {:error, reason} ->
         {:error, reason}

@@ -109,12 +109,25 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
 
   test "battery health takes latest measured usable SOC, not an unrelated odometer" do
     raw = File.read!(Path.join(@dashboard_directory, "battery-health.json")) |> Jason.decode!()
-    query = Enum.find(raw["panels"], &(&1["id"] == 25)) |> Map.fetch!("targets") |> hd() |> Map.fetch!("rawSql")
+
+    query =
+      Enum.find(raw["panels"], &(&1["id"] == 25))
+      |> Map.fetch!("targets")
+      |> hd()
+      |> Map.fetch!("rawSql")
+
     [block | _] = Regex.run(@latest_position_block, normalize(query))
     assert block =~ ~r/\bcar_id\s*=/
     assert measured_block?(block, ["usable_battery_level"])
-    refute measured_block?(String.replace(block, "usable_battery_level is not null", "odometer is not null"), ["usable_battery_level"])
-    assert unfiltered_latest_position_blocks("SELECT date FROM positions p WHERE p.car_id = 1 ORDER BY p.date DESC, p.id DESC LIMIT 1") != []
+
+    refute measured_block?(
+             String.replace(block, "usable_battery_level is not null", "odometer is not null"),
+             ["usable_battery_level"]
+           )
+
+    assert unfiltered_latest_position_blocks(
+             "SELECT date FROM positions p WHERE p.car_id = 1 ORDER BY p.date DESC, p.id DESC LIMIT 1"
+           ) != []
   end
 
   test "detector ignores positions queries with a larger limit" do
@@ -282,7 +295,8 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
   end
 
   defp measured_block?(block, columns) do
-    block =~ ~r/\bcar_id\s*=/ and Enum.all?(columns, &String.contains?(block, "#{&1} is not null"))
+    block =~ ~r/\bcar_id\s*=/ and
+      Enum.all?(columns, &String.contains?(block, "#{&1} is not null"))
   end
 
   defp unfiltered_latest_position_blocks(query) do
@@ -302,6 +316,7 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
         )
     end)
   end
+
   defp uncompared_drive_id_windows(query) do
     @drive_id_window
     |> Regex.scan(normalize(query), capture: ["compared_before", "window", "compared_after"])

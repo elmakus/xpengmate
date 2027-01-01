@@ -25,12 +25,16 @@ defmodule TeslaMate.Log.GpsEvidenceTest do
     assert is_nil(found.start_position_id) and is_nil(found.end_position_id)
 
     assert {:ok, cp} =
-             Log.start_charging_process(car, %{
-               date: t,
-               latitude: nil,
-               longitude: nil,
-               battery_level: 50
-             }, t)
+             Log.start_charging_process(
+               car,
+               %{
+                 date: t,
+                 latitude: nil,
+                 longitude: nil,
+                 battery_level: 50
+               },
+               t
+             )
 
     assert is_nil(cp.position_id)
     assert is_nil(cp.address_id) and is_nil(cp.geofence_id)
@@ -91,7 +95,10 @@ defmodule TeslaMate.Log.GpsEvidenceTest do
     })
 
     now = DateTime.add(date, 5)
-    assert {:ok, row} = Log.insert_position(car, %{date: now, gps_as_of: now, latitude: 0, longitude: 0})
+
+    assert {:ok, row} =
+             Log.insert_position(car, %{date: now, gps_as_of: now, latitude: 0, longitude: 0})
+
     assert row.gps_as_of == now and Decimal.equal?(row.latitude, 0)
   end
 

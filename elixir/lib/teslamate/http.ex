@@ -43,23 +43,17 @@ defmodule TeslaMate.HTTP do
 
         cond do
           uri.scheme != "http" ->
-            Logger.warning(
-              "[proxy] #{var} unsupported scheme (only http). fallback: no proxy"
-            )
+            Logger.warning("[proxy] #{var} unsupported scheme (only http). fallback: no proxy")
 
             {:error, []}
 
           is_nil(uri.host) or uri.host == "" ->
-            Logger.warning(
-              "[proxy] #{var} invalid URI: missing host. fallback: no proxy"
-            )
+            Logger.warning("[proxy] #{var} invalid URI: missing host. fallback: no proxy")
 
             {:error, []}
 
           not is_integer(uri.port) ->
-            Logger.warning(
-              "[proxy] #{var} invalid URI: missing/invalid port. fallback: no proxy"
-            )
+            Logger.warning("[proxy] #{var} invalid URI: missing/invalid port. fallback: no proxy")
 
             {:error, []}
 

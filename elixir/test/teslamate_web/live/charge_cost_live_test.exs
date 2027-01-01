@@ -15,7 +15,11 @@ defmodule TeslaMateWeb.ChargeLive.CostTest do
       date = DateTime.utc_now()
 
       {:ok, %ChargingProcess{id: id} = cp} =
-        Log.start_charging_process(car, %{date: date, gps_as_of: date, latitude: 0, longitude: 0}, date)
+        Log.start_charging_process(
+          car,
+          %{date: date, gps_as_of: date, latitude: 0, longitude: 0},
+          date
+        )
 
       assert {:ok, _view, html} = live(conn, "/charge-cost/#{id}")
 
@@ -65,7 +69,8 @@ defmodule TeslaMateWeb.ChargeLive.CostTest do
       cases = [
         {%{charge_energy_used: 50.0, charge_energy_added: 48.1}, "50.00 kWh (charger input)"},
         {%{charge_energy_used: 50.0, charge_energy_added: 50.5}, "50.00 kWh (charger input)"},
-        {%{charge_energy_used: nil, charge_energy_added: 50.0}, "50.00 kWh (battery, not billed input)"},
+        {%{charge_energy_used: nil, charge_energy_added: 50.0},
+         "50.00 kWh (battery, not billed input)"},
         {%{charge_energy_used: 8.5, charge_energy_added: nil}, "8.50 kWh (charger input)"},
         {%{charge_energy_used: 0.0, charge_energy_added: nil}, "0.00 kWh (charger input)"}
       ]
@@ -270,10 +275,17 @@ defmodule TeslaMateWeb.ChargeLive.CostTest do
     end
 
     test "a per-kWh rate is never stored as the total without a metered quantity", %{conn: conn} do
-      cp = charging_process_fixture(car_fixture(), %{cost: 6.80, charge_energy_used: nil, charge_energy_added: 16})
+      cp =
+        charging_process_fixture(car_fixture(), %{
+          cost: 6.80,
+          charge_energy_used: nil,
+          charge_energy_added: 16
+        })
+
       assert {:ok, view, _} = live(conn, "/charge-cost/#{cp.id}")
       render_submit(view, :save, %{charging_process: %{cost: "0.25", mode: "per_kwh"}})
       assert Decimal.equal?(Repo.get!(ChargingProcess, cp.id).cost, "6.80")
+
       for amount <- ["0", "-3.80"] do
         render_submit(view, :save, %{charging_process: %{cost: amount, mode: "total"}})
         assert Decimal.equal?(Repo.get!(ChargingProcess, cp.id).cost, amount)

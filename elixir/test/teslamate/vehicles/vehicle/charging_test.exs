@@ -73,7 +73,6 @@ defmodule TeslaMate.Vehicles.Vehicle.ChargingTest do
 
     assert_receive {:pubsub, {:broadcast, _, _, %Summary{state: :charging, since: ^s1}}}
 
-
     assert_receive {:insert_charge, ^cproc,
                     %{
                       date: _,

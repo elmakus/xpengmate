@@ -149,12 +149,14 @@ defmodule TeslaMate.LocationsAddressesTest do
       {:ok, drive} = Log.start_drive(car)
 
       t = DateTime.utc_now()
+
       {:ok, start} =
         Log.insert_position(drive, %{date: t, gps_as_of: t, latitude: 0, longitude: 0})
 
       {:ok, stop} =
         Log.insert_position(drive, %{
-          date: DateTime.add(t, 1), gps_as_of: DateTime.add(t, 1),
+          date: DateTime.add(t, 1),
+          gps_as_of: DateTime.add(t, 1),
           latitude: 52.019687,
           longitude: 8.526041
         })
@@ -187,8 +189,10 @@ defmodule TeslaMate.LocationsAddressesTest do
       {:ok, drive} = Log.start_drive(car)
       t = DateTime.utc_now()
       {:ok, point} = Log.insert_position(drive, %{date: t, latitude: 0, longitude: 0})
+
       from(d in Log.Drive, where: d.id == ^drive.id)
       |> Repo.update_all(set: [start_position_id: point.id, end_position_id: point.id])
+
       assert {:noreply, _} = Repair.handle_cast(:repair, %Repair.State{limit: 10})
       refute Repo.exists?(Address)
       refute Repo.get!(Log.Drive, drive.id).end_address_id
@@ -235,7 +239,9 @@ defmodule TeslaMate.LocationsAddressesTest do
     end
 
     test "an unknown-address placeholder has no OSM identity or stored location" do
-      assert {:error, :no_osm_identity} = Locations.find_address(%{latitude: -89.9, longitude: -99.9})
+      assert {:error, :no_osm_identity} =
+               Locations.find_address(%{latitude: -89.9, longitude: -99.9})
+
       refute Repo.exists?(Address)
     end
   end

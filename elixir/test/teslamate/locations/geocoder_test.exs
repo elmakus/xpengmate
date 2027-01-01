@@ -87,8 +87,17 @@ defmodule TeslaMate.Locations.GeocoderTest do
     end
 
     test "a value that is not an http(s) URL with a host raises, naming the variable" do
-      for value <- ["nominatim:8080", "ftp://nominatim", "http://", "nominatim", "http://nominatim:", "http://nominatim:0",
-                    "https://map.example/path", "https://map.example?", "http://map.example:65536"] do
+      for value <- [
+            "nominatim:8080",
+            "ftp://nominatim",
+            "http://",
+            "nominatim",
+            "http://nominatim:",
+            "http://nominatim:0",
+            "https://map.example/path",
+            "https://map.example?",
+            "http://map.example:65536"
+          ] do
         System.put_env("NOMINATIM_API_HOST", value)
 
         error = assert_raise ArgumentError, fn -> Geocoder.host() end

@@ -258,7 +258,12 @@ defmodule TeslaMate.Import do
                 report = Checkpoint.rejection_report(data.run_id, current_file_ids(data))
 
                 start_import(
-                  %Data{data | run_car_id: car.id, rejection_report: report, registration_claim: claim},
+                  %Data{
+                    data
+                    | run_car_id: car.id,
+                      rejection_report: report,
+                      registration_claim: claim
+                  },
                   car
                 )
             end

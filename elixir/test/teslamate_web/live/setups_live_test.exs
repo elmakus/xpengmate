@@ -155,6 +155,7 @@ defmodule TeslaMateWeb.SetupsLiveTest do
       text = Floki.text(table)
       assert text =~ "Winter tyres"
       assert text =~ "Not recorded"
+
       assert Enum.all?(Floki.find(table, "tbody tr"), fn row ->
                row |> Floki.find("td") |> Enum.at(3) |> Floki.text() |> String.trim() == "—"
              end)

@@ -56,7 +56,9 @@ defmodule TeslaMate.TerrainTest do
       :ok = start_terrain(name, %{{0, 0} => fn -> {:ok, 42} end})
 
       assert {:ok, 42} == Terrain.get_elevation(name, {0, 0})
-      assert_received {SRTM, {:get_elevation, 0, 0, [disk_cache_path: ".srtm_cache", sources: []]}}
+
+      assert_received {SRTM,
+                       {:get_elevation, 0, 0, [disk_cache_path: ".srtm_cache", sources: []]}}
 
       refute_receive _
     end
@@ -203,7 +205,9 @@ defmodule TeslaMate.TerrainTest do
       :ok = start_terrain(name, %{{0, 0} => fn -> {:ok, 42} end})
 
       assert {:ok, 42} == Terrain.await_elevation(name, {0, 0})
-      assert_received {SRTM, {:get_elevation, 0, 0, [disk_cache_path: ".srtm_cache", sources: []]}}
+
+      assert_received {SRTM,
+                       {:get_elevation, 0, 0, [disk_cache_path: ".srtm_cache", sources: []]}}
 
       refute_receive _
     end

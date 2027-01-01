@@ -23,13 +23,15 @@ defmodule TeslaMate.Locations.Geocoder do
         uri.scheme in ["http", "https"] and is_binary(uri.host) and uri.host != "" and
           uri.port in 1..65535 and is_nil(uri.userinfo) and is_nil(uri.query) and
           is_nil(uri.fragment) and uri.path in [nil, "", "/"] and
-          not String.match?(value, ~r/[\s\\]/u) and not String.ends_with?(String.trim_trailing(value, "/"), ":")
+          not String.match?(value, ~r/[\s\\]/u) and
+          not String.ends_with?(String.trim_trailing(value, "/"), ":")
       end
 
     if valid == true do
       String.trim_trailing(value, "/")
     else
-      raise ArgumentError, "NOMINATIM_API_HOST must be an HTTP(S) origin with no credentials, path, query or fragment"
+      raise ArgumentError,
+            "NOMINATIM_API_HOST must be an HTTP(S) origin with no credentials, path, query or fragment"
     end
   end
 
@@ -199,5 +201,4 @@ defmodule TeslaMate.Locations.Geocoder do
   defp get_first(address, [label | labels]) do
     with nil <- Map.get(address, label), do: get_first(address, labels)
   end
-
 end

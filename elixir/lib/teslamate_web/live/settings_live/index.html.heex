@@ -195,7 +195,11 @@
                 </div>
                 <div class="control"><span class="button is-static">kWh</span></div>
               </div>
-              <p id={"capacity_help_#{@car}"} class="help">{gettext("Optional Battery Health reference. An estimate requires measured charging data.")} {error_tag(f, :usable_kwh_new)}</p>
+              <p id={"capacity_help_#{@car}"} class="help">
+                {gettext(
+                  "Optional Battery Health reference. An estimate requires measured charging data."
+                )} {error_tag(f, :usable_kwh_new)}
+              </p>
             </div>
           </div>
         </div>

@@ -40,6 +40,7 @@ defmodule TeslaMateWeb.ChargeLive.Cost do
   @impl true
   def handle_event("save", %{"charging_process" => params}, socket) do
     c = Log.get_charging_process!(socket.assigns.charging_process.id)
+
     result =
       with {:ok, cost} <- submitted_total(params, c) do
         Log.update_charging_process(c, %{cost: cost})
@@ -47,8 +48,16 @@ defmodule TeslaMateWeb.ChargeLive.Cost do
 
     case result do
       {:error, :no_quantity} ->
-        changeset = c |> ChargingProcess.changeset(%{}) |>
-          Ecto.Changeset.add_error(:cost, gettext("A recorded quantity is required for this rate. Use Total to enter an invoice amount."))
+        changeset =
+          c
+          |> ChargingProcess.changeset(%{})
+          |> Ecto.Changeset.add_error(
+            :cost,
+            gettext(
+              "A recorded quantity is required for this rate. Use Total to enter an invoice amount."
+            )
+          )
+
         {:noreply, assign(socket, changeset: %{changeset | action: :update})}
 
       {:ok, charging_process} ->
@@ -82,7 +91,8 @@ defmodule TeslaMateWeb.ChargeLive.Cost do
 
   # Private
 
-  defp submitted_total(%{"mode" => mode, "cost" => cost}, cp) when mode in ["per_kwh", "per_minute"] do
+  defp submitted_total(%{"mode" => mode, "cost" => cost}, cp)
+       when mode in ["per_kwh", "per_minute"] do
     quantity = if mode == "per_kwh", do: cp.charge_energy_used, else: cp.duration_min
 
     with true <- is_binary(cost),

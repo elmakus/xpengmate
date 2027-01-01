@@ -41,21 +41,24 @@ defmodule TeslaMate.Mqtt.PubSub.VehicleSubscriberTest do
 
     {:ok, _pid} = start_supervised({VehiclesMock, name: vehicles_name, pid: self()})
 
-    result = start_supervised(
-      {VehicleSubscriber,
-       [
-         name: name,
-         car_id: car_id,
-         namespace: namespace,
-         migration_delay: @migration_delay,
-         deps_publisher: {MqttPublisherMock, publisher_name},
-         deps_vehicles: {VehiclesMock, vehicles_name}
-       ]
-       |> Keyword.merge(extra_opts)}
-    )
+    result =
+      start_supervised(
+        {VehicleSubscriber,
+         [
+           name: name,
+           car_id: car_id,
+           namespace: namespace,
+           migration_delay: @migration_delay,
+           deps_publisher: {MqttPublisherMock, publisher_name},
+           deps_vehicles: {VehiclesMock, vehicles_name}
+         ]
+         |> Keyword.merge(extra_opts)}
+      )
 
     for key <- ~w(latitude longitude location geofence) do
-      topic = Enum.join(Enum.reject(["teslamate", namespace, "cars", car_id, key], &is_nil/1), "/")
+      topic =
+        Enum.join(Enum.reject(["teslamate", namespace, "cars", car_id, key], &is_nil/1), "/")
+
       assert_receive {MqttPublisherMock, {:publish, ^topic, "", [retain: true, qos: 1]}}
     end
 

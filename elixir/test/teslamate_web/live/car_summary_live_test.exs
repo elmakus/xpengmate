@@ -54,11 +54,35 @@ defmodule TeslaMateWeb.CarLive.SummaryTest do
   defp check_range_display(mode, unit) do
     car = car_fixture(%{})
     settings = %{Settings.get_global_settings!() | preferred_range: mode, unit_of_length: unit}
-    for {rated, ideal, estimated} <- [{10, nil, nil}, {nil, 20, nil}, {nil, nil, 30}, {nil, nil, nil}, {0, 0, 0}] do
-      snapshot = %TeslaMate.Vehicles.Vehicle.Summary{car: car, state: :online, healthy: true,
-        rated_battery_range_km: rated, ideal_battery_range_km: ideal, est_battery_range_km: estimated}
-      html = render_component(&TeslaMateWeb.CarLive.Summary.render/1, car: car, settings: settings, summary: snapshot,
-        duration: nil, error: nil, loading: false, fetch_status: false, translate_state: &Atom.to_string/1)
+
+    for {rated, ideal, estimated} <- [
+          {10, nil, nil},
+          {nil, 20, nil},
+          {nil, nil, 30},
+          {nil, nil, nil},
+          {0, 0, 0}
+        ] do
+      snapshot = %TeslaMate.Vehicles.Vehicle.Summary{
+        car: car,
+        state: :online,
+        healthy: true,
+        rated_battery_range_km: rated,
+        ideal_battery_range_km: ideal,
+        est_battery_range_km: estimated
+      }
+
+      html =
+        render_component(&TeslaMateWeb.CarLive.Summary.render/1,
+          car: car,
+          settings: settings,
+          summary: snapshot,
+          duration: nil,
+          error: nil,
+          loading: false,
+          fetch_status: false,
+          translate_state: &Atom.to_string/1
+        )
+
       selected = if mode == :ideal, do: ideal, else: rated
 
       for {label, number} <- [{"Range (#{mode})", selected}, {"Range (est.)", estimated}] do
@@ -67,9 +91,14 @@ defmodule TeslaMateWeb.CarLive.SummaryTest do
         else
           n = if unit == :mi, do: TeslaMate.Convert.km_to_miles(number, 1), else: number
           rows = Floki.find(Floki.parse_document!(html), "tr")
+
           assert Enum.any?(rows, fn row ->
-            Enum.map(Floki.find(row, "td"), &(Floki.text(&1) |> String.trim())) == [label, "#{n} #{unit}"]
-          end), inspect(Enum.map(rows, &(Floki.text(&1) |> String.trim())))
+                   Enum.map(Floki.find(row, "td"), &(Floki.text(&1) |> String.trim())) == [
+                     label,
+                     "#{n} #{unit}"
+                   ]
+                 end),
+                 inspect(Enum.map(rows, &(Floki.text(&1) |> String.trim())))
         end
       end
     end

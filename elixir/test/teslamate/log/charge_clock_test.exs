@@ -38,25 +38,35 @@ defmodule TeslaMate.Log.ChargeClockTest do
     assert [%{latitude: nil, longitude: nil, battery_level: 51, date: ^at}] =
              Repo.all(Log.Position)
   end
+
   @tag :capture_log
   test "a rejected initial sample rolls back the open before a subsequent valid poll" do
     alias TeslaMate.Vehicles.Vehicle
     {:ok, car} = Log.create_car(%{eid: 81, vid: 81, vin: "SYNTHETIC-D"})
-    data = %Vehicle.Data{car: car, store_position_interval: 20_000,
-      deps: %{clock: Vehicle.Clock.default(), log: Log}}
+
+    data = %Vehicle.Data{
+      car: car,
+      store_position_interval: 20_000,
+      deps: %{clock: Vehicle.Clock.default(), log: Log}
+    }
+
     t = DateTime.to_unix(~U[2026-01-01 01:53:00Z], :millisecond)
     poll = TeslaMate.VehicleCase.charging_event(t, "Starting", 0.0)
     invalid = put_in(poll.charge_state.charger_phases, 0)
 
-    assert {:keep_state, _, _} = Vehicle.handle_event(:internal, {:update, {:online, invalid}}, :online, data)
+    assert {:keep_state, _, _} =
+             Vehicle.handle_event(:internal, {:update, {:online, invalid}}, :online, data)
+
     refute Repo.exists?(Log.ChargingProcess)
     refute Repo.exists?(Log.Charge)
     refute Repo.exists?(Log.Position)
     valid = put_in(poll.charge_state.charger_phases, 1)
-    assert {:next_state, :charging, _, _} = Vehicle.handle_event(:internal, {:update, {:online, valid}}, :online, data)
+
+    assert {:next_state, :charging, _, _} =
+             Vehicle.handle_event(:internal, {:update, {:online, valid}}, :online, data)
+
     assert [%{car_id: car_id}] = Repo.all(Log.ChargingProcess)
     assert car_id == car.id
     assert [%{charger_phases: 1}] = Repo.all(Log.Charge)
   end
-
 end

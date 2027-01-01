@@ -48,7 +48,8 @@ defmodule TeslaMate.Repair do
     quote do
       not is_nil(unquote(position).gps_as_of) and
         unquote(position).gps_as_of <= unquote(position).date and
-        unquote(position).gps_as_of >= fragment("date_trunc('second', ?)", unquote(session).start_date) and
+        unquote(position).gps_as_of >=
+          fragment("date_trunc('second', ?)", unquote(session).start_date) and
         (is_nil(unquote(session).end_date) or unquote(position).date <= unquote(session).end_date) and
         unquote(position).car_id == unquote(session).car_id
     end
@@ -68,8 +69,10 @@ defmodule TeslaMate.Repair do
         {:end_position, [:id, :latitude, :longitude]}
       ],
       where:
-        (is_nil(d.start_address_id) and not is_nil(sp.latitude) and not is_nil(sp.longitude) and in_session(sp, d)) or
-          (is_nil(d.end_address_id) and not is_nil(ep.latitude) and not is_nil(ep.longitude) and in_session(ep, d)),
+        (is_nil(d.start_address_id) and not is_nil(sp.latitude) and not is_nil(sp.longitude) and
+           in_session(sp, d)) or
+          (is_nil(d.end_address_id) and not is_nil(ep.latitude) and not is_nil(ep.longitude) and
+             in_session(ep, d)),
       order_by: [desc: :id],
       preload: [start_position: sp, end_position: ep],
       limit: ^limit
@@ -80,7 +83,9 @@ defmodule TeslaMate.Repair do
     from(c in ChargingProcess,
       join: p in assoc(c, :position),
       select: [:id, :car_id, :start_date, {:position, [:id, :latitude, :longitude]}],
-      where: is_nil(c.address_id) and not is_nil(p.latitude) and not is_nil(p.longitude) and in_session(p, c),
+      where:
+        is_nil(c.address_id) and not is_nil(p.latitude) and not is_nil(p.longitude) and
+          in_session(p, c),
       order_by: [desc: :id],
       preload: [position: p],
       limit: ^limit
@@ -106,16 +111,26 @@ defmodule TeslaMate.Repair do
     if lookup? and Locations.external_geocoding?() and not Repo.in_transaction?() and
          record.__meta__.state == :loaded do
       module = record.__struct__
+
       case Repo.get(module, record.id) do
-        nil -> record
+        nil ->
+          record
+
         current ->
-          associations = if module == Drive, do: [:start_position, :end_position], else: [:position]
+          associations =
+            if module == Drive, do: [:start_position, :end_position], else: [:position]
+
           repair([Repo.preload(current, associations)])
+
           case Repo.get(module, record.id) do
-            nil -> record
+            nil ->
+              record
+
             refreshed when module == ChargingProcess ->
               Repo.preload(refreshed, [:address, :geofence, :position])
-            refreshed -> Repo.preload(refreshed, [:start_position, :end_position])
+
+            refreshed ->
+              Repo.preload(refreshed, [:start_position, :end_position])
           end
       end
     else
@@ -132,23 +147,40 @@ defmodule TeslaMate.Repair do
           do:
             fill_address(
               Drive,
-              drive.id, drive.car_id,
+              drive.id,
+              drive.car_id,
               :start_address_id,
               :start_position_id,
               drive.start_position
             )
 
         if is_nil(drive.end_address_id),
-          do: fill_address(Drive, drive.id, drive.car_id, :end_address_id, :end_position_id, drive.end_position)
+          do:
+            fill_address(
+              Drive,
+              drive.id,
+              drive.car_id,
+              :end_address_id,
+              :end_position_id,
+              drive.end_position
+            )
 
       %ChargingProcess{} = charge ->
-        fill_address(ChargingProcess, charge.id, charge.car_id, :address_id, :position_id, charge.position)
+        fill_address(
+          ChargingProcess,
+          charge.id,
+          charge.car_id,
+          :address_id,
+          :position_id,
+          charge.position
+        )
     end)
   end
 
   defp fill_address(
          module,
-         id, car_id,
+         id,
+         car_id,
          attr,
          pos_attr,
          %Position{id: pid, latitude: lat, longitude: lon} = p
@@ -158,10 +190,12 @@ defmodule TeslaMate.Repair do
     # lookup itself holds neither a transaction nor a DB connection.
     eligible =
       from r in module,
-        join: actual in Position, on: field(r, ^pos_attr) == actual.id,
-        where: r.id == ^id and is_nil(field(r, ^attr)) and
-          r.car_id == ^car_id and actual.car_id == ^car_id and actual.id == ^pid and
-          actual.latitude == ^lat and actual.longitude == ^lon and in_session(actual, r)
+        join: actual in Position,
+        on: field(r, ^pos_attr) == actual.id,
+        where:
+          r.id == ^id and is_nil(field(r, ^attr)) and
+            r.car_id == ^car_id and actual.car_id == ^car_id and actual.id == ^pid and
+            actual.latitude == ^lat and actual.longitude == ^lon and in_session(actual, r)
 
     with true <- Repo.exists?(eligible), id when is_integer(id) <- get_address_id(p) do
       Repo.update_all(eligible, set: [{attr, id}])
@@ -174,7 +208,8 @@ defmodule TeslaMate.Repair do
     case :fuse.ask(:addr_fuse, :sync) do
       :ok ->
         case Locations.find_address(position) do
-          {:error, :no_osm_identity} -> nil
+          {:error, :no_osm_identity} ->
+            nil
 
           {:error, {:geocoding_failed, _reason}} ->
             Logger.warning("Geocoding failed")
