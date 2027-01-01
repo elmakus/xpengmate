@@ -26,6 +26,18 @@ defmodule TeslaMate.ImportTest do
     [pid: self()]
   end
 
+  test "only an uncontested new CSV identity takes observed trim and model defaults" do
+    alias TeslaApi.Vehicle.State.VehicleConfig
+    alias TeslaMate.Vehicles
+    v = %TeslaApi.Vehicle{id: 90, vehicle_id: 91, vin: "SYNTHETIC-TEST-01", display_name: "CSV", vehicle_config: %VehicleConfig{car_type: "model3", trim_badging: "74d", wheel_type: "19"}}
+    assert {:ok, car} = Vehicles.car_for_csv(v)
+    assert %{model: "3",trim_badging: "74D",wheel_type: "19"} = car
+    assert Repo.preload(car,:settings).settings.suspend_min == 12
+    assert {:ok, same} = Vehicles.car_for_csv(%{v|id: 92,display_name: "old", vehicle_config: %VehicleConfig{car_type: "modelx",wheel_type: "18"}})
+    assert {same.id,same.eid,same.name,same.model,same.wheel_type} == {car.id,90,"CSV","3","19"}
+    assert {:error,:vehicle_conflict} = Vehicles.car_for_csv(%{v|vin: "OTHER-TEST-000001"})
+  end
+
   test "logs drives, charges, states and updates", %{pid: pid} do
     {:ok, _pid} = start_supervised({Import, directory: "#{@dir}/01_complete"})
 
@@ -33,7 +45,7 @@ defmodule TeslaMate.ImportTest do
     assert f0 == %{complete: false, date: [2016, 6], path: "#{@dir}/01_complete/TeslaFi62016.csv"}
     assert f1 == %{complete: false, date: [2016, 7], path: "#{@dir}/01_complete/TeslaFi72016.csv"}
 
-    with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, pid) end do
+    with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, pid) end do
       assert :ok = Import.subscribe()
       assert :ok = Import.run("America/Los_Angeles")
 
@@ -186,7 +198,7 @@ defmodule TeslaMate.ImportTest do
     assert f0 == %{complete: false, date: [2016, 6], path: "#{@dir}/01_complete/TeslaFi62016.csv"}
     assert f1 == %{complete: false, date: [2016, 7], path: "#{@dir}/01_complete/TeslaFi72016.csv"}
 
-    with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, pid) end do
+    with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, pid) end do
       assert :ok = Import.subscribe()
       assert :ok = Import.run("America/Los_Angeles")
 
@@ -276,7 +288,7 @@ defmodule TeslaMate.ImportTest do
                path: "#{@dir}/02_timezone/TeslaFi92019.csv"
              }
 
-      with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, pid) end do
+      with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, pid) end do
         assert :ok = Import.subscribe()
         assert :ok = Import.run("America/Los_Angeles")
 
@@ -333,7 +345,7 @@ defmodule TeslaMate.ImportTest do
                path: "#{@dir}/02_timezone/TeslaFi92019.csv"
              }
 
-      with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, pid) end do
+      with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, pid) end do
         assert :ok = Import.subscribe()
         assert :ok = Import.run("Europe/Berlin")
 
@@ -390,7 +402,7 @@ defmodule TeslaMate.ImportTest do
                path: "#{@dir}/05_dst/TeslaFi102019.csv"
              }
 
-      with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, pid) end do
+      with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, pid) end do
         assert :ok = Import.subscribe()
         assert :ok = Import.run("Europe/Berlin")
 
@@ -432,7 +444,7 @@ defmodule TeslaMate.ImportTest do
     assert f0 == %{complete: false, date: [2018, 5], path: "#{@dir}/03_empty/TeslaFi52018.csv"}
     assert f1 == %{complete: false, date: [2018, 6], path: "#{@dir}/03_empty/TeslaFi62018.csv"}
 
-    with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, pid) end do
+    with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, pid) end do
       assert :ok = Import.subscribe()
       assert :ok = Import.run("Europe/Berlin")
 
@@ -482,7 +494,7 @@ defmodule TeslaMate.ImportTest do
     assert %Import.Status{files: [f0], message: nil, state: :idle} = Import.get_status()
     assert f0 == %{complete: false, date: [2020, 6], path: "#{@dir}/06_two_cars/TeslaFi62020.csv"}
 
-    with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, pid) end do
+    with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, pid) end do
       assert :ok = Import.subscribe()
       assert :ok = Import.run("America/New_York")
 
@@ -517,7 +529,7 @@ defmodule TeslaMate.ImportTest do
              path: "#{@dir}/07_alternative_variant/112023.csv"
            }
 
-    with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, pid) end do
+    with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, pid) end do
       assert :ok = Import.subscribe()
       assert :ok = Import.run("America/Los_Angeles")
 
@@ -537,7 +549,7 @@ defmodule TeslaMate.ImportTest do
   test "continues after a malformed row and reports it once", %{pid: _pid} do
     {:ok, _pid} = start_supervised({Import, directory: "#{@dir}/08_resilient"})
 
-    with_mock Repair, trigger_run: fn -> :ok end do
+    with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
       assert :ok = Import.run("Etc/UTC")
 
       TestHelper.eventually(
@@ -596,7 +608,7 @@ defmodule TeslaMate.ImportTest do
 
     assert %Import.Status{files: [_, _, _], message: nil, state: :idle} = Import.get_status()
 
-    with_mock Repair, trigger_run: fn -> :ok end do
+    with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
       assert :ok = Import.run("Europe/Berlin")
 
       TestHelper.eventually(
@@ -644,7 +656,7 @@ defmodule TeslaMate.ImportTest do
     {:ok, _pid} =
       start_supervised({Import, directory: "#{@dir}/09_identity_conflicts"})
 
-    with_mock Repair, trigger_run: fn -> :ok end do
+    with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
       assert :ok = Import.run("Etc/UTC")
 
       TestHelper.eventually(
@@ -849,7 +861,7 @@ defmodule TeslaMate.ImportTest do
 
     assert second_path == Path.join(directory, second_name)
 
-    with_mock Repair, trigger_run: fn -> :ok end do
+    with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
       assert :ok = Import.run("Europe/Berlin")
 
       TestHelper.eventually(
@@ -1070,9 +1082,9 @@ defmodule TeslaMate.ImportTest do
   test "captures a runtime failure inside the vehicle process" do
     {:ok, _pid} = start_supervised({Import, directory: "#{@dir}/01_complete"})
 
-    with_mock Repair, trigger_run: fn -> :ok end do
+    with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
       with_mock Log, [:passthrough],
-        insert_position: fn _car_or_drive, _attrs ->
+        insert_position: fn _car_or_drive, _attrs, _origin ->
           raise "injected position insert failure"
         end do
         assert :ok = Import.run("America/Los_Angeles")
@@ -1100,7 +1112,7 @@ defmodule TeslaMate.ImportTest do
     test "rejects a row whose #{field} exceeds its column and keeps its drive" do
       {:ok, _pid} = start_supervised({Import, directory: "#{@dir}/#{unquote(fixture)}"})
 
-      with_mock Repair, trigger_run: fn -> :ok end do
+      with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
         assert :ok = Import.run("Etc/UTC")
 
         TestHelper.eventually(
@@ -1161,7 +1173,7 @@ defmodule TeslaMate.ImportTest do
 
     {:ok, _pid} = start_supervised({Import, directory: directory})
 
-    with_mock Repair, trigger_run: fn -> :ok end do
+    with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
       assert :ok = Import.run("Etc/UTC")
 
       TestHelper.eventually(
@@ -1189,7 +1201,7 @@ defmodule TeslaMate.ImportTest do
     test "is removed and reported, and the import continues" do
       {:ok, _pid} = start_supervised({Import, directory: "#{@dir}/10_unstorable_session"})
 
-      with_mock Repair, trigger_run: fn -> :ok end do
+      with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
         assert :ok = Import.run("Etc/UTC")
 
         TestHelper.eventually(
@@ -1267,7 +1279,7 @@ defmodule TeslaMate.ImportTest do
 
       {:ok, _pid} = start_supervised({Import, directory: "#{@dir}/10_unstorable_session"})
 
-      with_mock Repair, trigger_run: fn -> :ok end do
+      with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
         assert :ok = Import.run("Etc/UTC")
 
         TestHelper.eventually(
@@ -1292,14 +1304,14 @@ defmodule TeslaMate.ImportTest do
       {:ok, import} = start_supervised({Import, directory: "#{@dir}/10_unstorable_session"})
       test = self()
 
-      with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, test) end do
+      with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, test) end do
         with_mock Log, [:passthrough],
           insert_position: fn
-            %Car{}, _attrs ->
+            %Car{}, _attrs, _origin ->
               raise DBConnection.EncodeError, "injected encode error"
 
-            drive, attrs ->
-              passthrough([drive, attrs])
+            drive, attrs, origin ->
+              passthrough([drive, attrs, origin])
           end do
           assert :ok = Import.run("Etc/UTC")
 
@@ -1330,7 +1342,7 @@ defmodule TeslaMate.ImportTest do
       {:ok, import} = start_supervised({Import, directory: "#{@dir}/10_unstorable_session"})
       starts = :counters.new(1, [])
 
-      with_mock Repair, trigger_run: fn -> :ok end do
+      with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
         with_mock Vehicle, [:passthrough],
           start_link: fn opts ->
             :counters.add(starts, 1, 1)
@@ -1523,13 +1535,13 @@ defmodule TeslaMate.ImportTest do
       {:ok, import} = start_supervised({Import, directory: driving_import_dir!()})
       test = self()
 
-      with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, test) end do
+      with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, test) end do
         with_mock Log, [:passthrough],
-          insert_position: fn drive_or_car, attrs ->
+          insert_position: fn drive_or_car, attrs, origin ->
             if drive_position_at?(drive_or_car, attrs, ~U[2018-01-01 10:05:00Z]) do
               raise "injected position insert failure"
             else
-              passthrough([drive_or_car, attrs])
+              passthrough([drive_or_car, attrs, origin])
             end
           end do
           assert :ok = Import.run("Etc/UTC")
@@ -1562,7 +1574,7 @@ defmodule TeslaMate.ImportTest do
         {:ok, import} = start_supervised({Import, directory: driving_import_dir!()})
         test = self()
 
-        with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, test) end do
+        with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, test) end do
           with_blocked_drive_position_at(~U[2018-01-01 10:05:00Z], fn veh ->
             vehicle_ref = Process.monitor(veh)
             unquote(abort).(import)
@@ -1584,7 +1596,7 @@ defmodule TeslaMate.ImportTest do
       {:ok, import} = start_supervised({Import, directory: driving_import_dir!()})
       test = self()
 
-      with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, test) end do
+      with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, test) end do
         with_blocked_drive_position_at(~U[2018-01-01 10:05:00Z], fn veh ->
           vehicle_ref = Process.monitor(veh)
           Process.exit(import, :kill)
@@ -1637,7 +1649,7 @@ defmodule TeslaMate.ImportTest do
 
       test = self()
 
-      with_mock Repair, trigger_run: fn -> ok_fn(:trigger_run, test) end do
+      with_mock Repair, [:passthrough], trigger_run: fn -> ok_fn(:trigger_run, test) end do
         {:ok, _pid} = start_supervised({Import, directory: directory})
         assert %Status{state: :idle, resume_timezone: "Etc/UTC"} = Import.get_status()
       end
@@ -1765,7 +1777,7 @@ defmodule TeslaMate.ImportTest do
 
         {:ok, import} = start_supervised({Import, directory: directory})
 
-        with_mock Repair, trigger_run: fn -> :ok end do
+        with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
           with_blocked_drive_position_at(~U[2018-01-31 10:03:00Z], fn veh ->
             vehicle_ref = Process.monitor(veh)
             unquote(abort).(import)
@@ -1801,7 +1813,7 @@ defmodule TeslaMate.ImportTest do
     test "stays open when the database cannot store it closed, and an interrupted run is restored" do
       %{directory: directory, run: run, drive: drive} = interrupted_unstorable_run!()
 
-      with_mock Repair, trigger_run: fn -> :ok end do
+      with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
         {:ok, import} = start_supervised({Import, directory: directory})
         assert %Status{state: :idle, rejected_rows: 0} = Import.get_status()
         assert Process.alive?(import)
@@ -1891,7 +1903,7 @@ defmodule TeslaMate.ImportTest do
   end
 
   defp import!(timezone, final_state) do
-    with_mock Repair, trigger_run: fn -> :ok end do
+    with_mock Repair, [:passthrough], trigger_run: fn -> :ok end do
       assert :ok = Import.run(timezone)
 
       TestHelper.eventually(
@@ -2014,12 +2026,12 @@ defmodule TeslaMate.ImportTest do
     test = self()
 
     with_mock Log, [:passthrough],
-      insert_position: fn drive_or_car, attrs ->
+      insert_position: fn drive_or_car, attrs, origin ->
         if drive_position_at?(drive_or_car, attrs, date) do
           send(test, {:blocked, self()})
           Process.sleep(:infinity)
         else
-          passthrough([drive_or_car, attrs])
+          passthrough([drive_or_car, attrs, origin])
         end
       end do
       assert :ok = Import.run("Etc/UTC")

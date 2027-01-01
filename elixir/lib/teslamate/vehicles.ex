@@ -307,6 +307,19 @@ defmodule TeslaMate.Vehicles do
     car
   end
 
+  # An uncontested CSV registration may retain metadata actually present in the
+  # first observation. Existing native identity, metadata and settings are immutable.
+  def car_for_csv(%TeslaApi.Vehicle{} = vehicle) do
+    attrs =
+      case Vehicle.identify(vehicle) do
+        {:ok, metadata} -> metadata
+        {:error, :vehicle_config_not_available} -> %{name: vehicle.display_name}
+      end
+
+    identity = %{vin: vehicle.vin, vid: vehicle.vehicle_id, eid: vehicle.id}
+    Log.car_for_csv(Map.merge(attrs, identity), default_settings(vehicle))
+  end
+
   @spec create_or_update(TeslaApi.Vehicle.t()) :: {:ok, Car.t()} | {:error, Ecto.Changeset.t()}
   def create_or_update(%TeslaApi.Vehicle{} = vehicle) do
     with nil <- Log.get_car_by(vin: vehicle.vin),

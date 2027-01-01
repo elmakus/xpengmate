@@ -69,14 +69,16 @@ defmodule TeslaMate.Log do
   def get_car_by([{_key, _val}] = opts), do: Repo.get_by(Car, opts)
 
   # Historical CSV identity must never rebind an existing native car.
-  def car_for_csv(%{vid: value} = attrs) when is_binary(value) do
+  def car_for_csv(attrs, settings \\ %CarSettings{})
+
+  def car_for_csv(%{vid: value} = attrs, settings) when is_binary(value) do
     case Ecto.Type.cast(:integer, value) do
-      {:ok, id} when is_integer(id) -> car_for_csv(%{attrs | vid: id})
+      {:ok, id} when is_integer(id) -> car_for_csv(%{attrs | vid: id}, settings)
       _ -> {:error, :vehicle_data_incomplete}
     end
   end
 
-  def car_for_csv(%{vin: vin, vid: vid, eid: eid} = attrs)
+  def car_for_csv(%{vin: vin, vid: vid, eid: eid} = attrs, %CarSettings{} = settings)
       when is_binary(vin) and byte_size(vin) > 0 and is_integer(vid) and is_integer(eid) do
     Repo.transaction(fn ->
       matches =
@@ -93,7 +95,7 @@ defmodule TeslaMate.Log do
           car
 
         [] ->
-          case create_car(attrs) do
+          case %Car{settings: settings} |> Car.changeset(attrs) |> Repo.insert() do
             {:ok, car} -> car
             {:error, reason} -> Repo.rollback(reason)
           end
@@ -104,7 +106,7 @@ defmodule TeslaMate.Log do
     end)
   end
 
-  def car_for_csv(_), do: {:error, :vehicle_data_incomplete}
+  def car_for_csv(_, _), do: {:error, :vehicle_data_incomplete}
 
   def create_car(attrs) do
     %Car{settings: %CarSettings{}}

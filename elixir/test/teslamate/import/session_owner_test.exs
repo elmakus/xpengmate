@@ -89,7 +89,7 @@ defmodule TeslaMate.Import.SessionOwnerTest do
 
     {:ok, proc} =
       SessionOwner.open(run.id, car.id, ChargingProcess, fn ->
-        Log.start_charging_process(car, %{date: @date, latitude: nil, longitude: nil},
+        Log.start_charging_process(car, %{date: @date, latitude: nil, longitude: nil}, @date,
           lookup_address: false
         )
       end)

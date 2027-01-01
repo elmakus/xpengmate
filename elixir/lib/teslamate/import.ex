@@ -936,12 +936,7 @@ defmodule TeslaMate.Import do
         create_car(rest, run_id, report)
 
       {:vehicle, vehicle} ->
-        case Log.car_for_csv(%{
-               vin: vehicle.vin,
-               vid: vehicle.vehicle_id,
-               eid: vehicle.id,
-               name: vehicle.display_name
-             }) do
+        case TeslaMate.Vehicles.car_for_csv(vehicle) do
           {:ok, car} -> {:ok, import_car(car)}
           {:error, reason} -> {:error, reason, report}
         end
