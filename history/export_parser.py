@@ -55,7 +55,6 @@ MIN_DRIVE_KM = 0.2
 CHARGE_POWER_FLOOR_KW = 0.1
 MAX_CHARGE_GAP_SECONDS = 120
 MIN_CHARGE_SECONDS = 60
-DC_POWER_THRESHOLD_KW = 20.0
 ONLINE_GAP_SECONDS = 300
 TMPS_MIN_KPA, TMPS_MAX_KPA = 100.0, 500.0
 
@@ -392,10 +391,6 @@ class Charge:
     @property
     def mean_power_kw(self) -> float:
         return round(self.power_sum / self.power_samples, 2) if self.power_samples else 0.0
-
-    @property
-    def is_dc_fast(self) -> bool:
-        return self.peak_power_kw >= DC_POWER_THRESHOLD_KW
 
     def key(self) -> str:
         return f"export-charge:{self.start}"
