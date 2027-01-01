@@ -40,7 +40,7 @@ def lookup_receipt(conn,vin,sha):
                 "retry_files":unresolved,"stages":list(STAGES)}
     return {"state":"committed","retry":False,"stages":list(STAGES)}
 
-def overlapping_groups(entries):
+def _overlaps(entries):
     """Closed samples share an instant even when their file ranges only touch."""
     group=[]
     for item in sorted(entries,key=lambda i:(i["lo"],i["hi"],i["sha"])):
@@ -49,6 +49,23 @@ def overlapping_groups(entries):
             group=[]
         end=max(end,item["hi"]) if group else item["hi"]
         group.append(item)
+    if group:
+        yield group
+
+def overlapping_groups(entries):
+    # Reading consecutive files together is justified only when the charging
+    # observation agrees on both sides of their exact one-second boundary.
+    group = []
+    for following in _overlaps(entries):
+        lo = following[0]["lo"]
+        if group:
+            hi = max(i["hi"] for i in group)
+            edges = {i.get("charge_edges", (None, None))[1] for i in group if i["hi"] == hi}
+            edges.update(i.get("charge_edges", (None, None))[0] for i in following if i["lo"] == lo)
+            if lo-hi != 1 or None in edges or len(edges) != 1:
+                yield group
+                group = []
+        group.extend(following)
     if group:
         yield group
 

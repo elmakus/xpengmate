@@ -403,6 +403,9 @@ class ExportData:
     timer_start: int | None = None
     timer_end: int | None = None
     samples: int = 0
+    # Stationary odometer observed with positive charging power at the exact file edges.
+    first_charge_odo: float | None = None
+    last_charge_odo: float | None = None
     conflicts: dict = field(default_factory=dict)
     held: list = field(default_factory=list)
     drives: list[Drive] = field(default_factory=list)
@@ -489,6 +492,13 @@ def _segment(zip_path: str, samples) -> ExportData:
         volt = _clean_volt(values.get("volt"))
         amp = _clean_current(values.get("amp"))
         charge_power = _clean_charge_power(values.get("charge_power"))
+        edge_odo = odometer if (
+            speed == 0 and charge_power is not None and charge_power > CHARGE_POWER_FLOOR_KW
+            and not any(key in disputed for key in ("speed","odometer","charge_power"))
+        ) else None
+        if timer == data.timer_start:
+            data.first_charge_odo = edge_odo
+        data.last_charge_odo = edge_odo
         power_kw = None
         if volt is not None and amp is not None:
             power_kw = volt * amp / 1000.0
