@@ -67,6 +67,7 @@ class Evconduit:
     def _pages(self, table: str, params: dict[str, str]) -> Iterator[dict[str, Any]]:
         offset = 0
         total = None
+        seen = set()
         while True:
             page, coverage = self._get(
                 table,
@@ -81,6 +82,13 @@ class Evconduit:
                     raise EvconduitError(f"{table}: invalid page coverage")
             elif bounds != "*" or offset != total:
                 raise EvconduitError(f"{table}: incomplete page")
+            # Counts alone cannot detect an offset shifting backward under a concurrent write.
+            # The service exposes no transaction spanning these requests.
+            key = params["order"].split(".")[0]
+            page_keys = {str(row.get("id") if row.get("id") is not None else row.get(key)) for row in page}
+            if "None" in page_keys or len(page_keys) != len(page) or page_keys & seen:
+                raise EvconduitError(f"{table}: non-unique page coverage")
+            seen.update(page_keys)
             yield from page
             offset += len(page)
             if offset == total:

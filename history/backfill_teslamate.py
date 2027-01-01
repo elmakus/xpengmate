@@ -1,26 +1,8 @@
-"""Fill the TeslaMate fields that the export import could not supply.
+"""Enrich existing rows from measured in-database evidence after archive import.
 
-TeslaMate's dashboards derive almost everything from a handful of columns that
-live logging fills as it goes: the rated-range delta of a drive (energy and
-efficiency panels), ``charger_phases`` on charge samples (AC/DC split), the rated
-range on a charging process (battery capacity), ``cars.efficiency`` (km -> kWh),
-and the addresses/geofences at drive and charge boundaries (locations and top
-destinations).
-
-The historical import wrote the sessions themselves but left those columns
-empty, so the panels read zero or showed everything as DC. This backfill:
-
-1. re-reads the uploaded export zips and completes drive/charge ranges, km and
-   battery levels that the rows are missing;
-2. falls back to the positions table (which the export enrichment filled with
-   SoC/odometer/range) for anything a zip does not cover;
-3. classifies each charging session AC or DC from its peak power, and gives
-   sessions without samples one synthetic sample so the classification sticks;
-4. resolves the start/end/charge locations through Nominatim (cached in the
-   ``addresses`` table) and links the drives and charges to them;
-5. derives ``cars.efficiency`` from the export range/SOC pairs.
-
-It is idempotent: run it again after importing more zips.
+The canonical importer owns session boundaries, charge facts and export parsing.
+This pass does not infer connector type, energy, or standardized range. External
+address lookup is off unless explicitly requested.
 """
 
 from __future__ import annotations
@@ -43,7 +25,7 @@ from history_writer import writer
 import psycopg
 
 from location_evidence import session_positions
-from export_parser import Charge, Drive, MergedExport, parse_files, validate_destinations
+from export_parser import validate_destinations
 
 _LOGGER = logging.getLogger("xpengmate.backfill")
 
@@ -455,7 +437,7 @@ class Backfill:
 
     # -- run -------------------------------------------------
 
-    def run(self, merged: MergedExport | None) -> dict[str, int]:
+    def run(self, merged=None) -> dict[str, int]:
         self.normalise_positions()
         self.ranges_from_positions()
         self.normalise_charge_samples()
@@ -491,7 +473,7 @@ def main(argv: list[str] | None = None) -> int:
         if paths:
             validate_destinations(conn, paths, args.vin)
         backfill = Backfill(args.database_url,args.vin,capacity(args.usable_kwh),geocode=args.geocode and not args.no_geocode,conn=conn)
-        stats = backfill.run(parse_files(paths) if paths else None)
+        stats = backfill.run()
     print(json.dumps(stats, indent=2, sort_keys=True))
     return 0
 

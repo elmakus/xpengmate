@@ -40,6 +40,7 @@ from charge_curve import measurement, validated
 
 import hashlib
 import json
+import math
 
 import psycopg
 from history_writer import writer
@@ -113,6 +114,10 @@ def validated_rows(rows, vin, resource):
         ident = row.get("id")
         if ident is not None and by_id.setdefault(str(ident), key) != key:
             raise ValueError(f"{resource}: conflicting source ID")
+        if resource == "sessions":
+            for channel in ("energy_input_kwh","energy_dc_kwh"):
+                if row.get(channel) is not None and (not math.isfinite(float(row[channel])) or float(row[channel]) < 0):
+                    raise ValueError(f"sessions: invalid cumulative {channel}")
         if resource == "positions":
             lat, lon = as_float(row.get("latitude")), as_float(row.get("longitude"))
             if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
@@ -577,7 +582,7 @@ class Store:
         inserted = 0
         with self.conn.cursor() as cur:
             cur.execute(
-                "SELECT start_date, COALESCE(end_date, start_date) FROM states WHERE car_id = %s",
+                "SELECT start_date, end_date FROM states WHERE car_id = %s",
                 (self.car_id,),
             )
             existing = [(row[0], row[1]) for row in cur.fetchall()]
@@ -586,7 +591,9 @@ class Store:
                     continue
                 # Spans share their boundary (online ends exactly where asleep
                 # starts), so only a strict overlap is an overlap.
-                if any(start < other_end and end > other_start for other_start, other_end in existing):
+                if any(end > a and b is None for a,b in existing):
+                    raise ValueError("spans: overlapping open state")
+                if any(start < other_end and end > other_start for other_start, other_end in existing if other_end is not None):
                     continue
                 key = f"{self.vin}:{start.isoformat()}"
                 cur.execute(
@@ -754,8 +761,8 @@ def _revise_owned(store, kind, before, after, *, without_new_curve=None):
     key = store.scope + store.vin + ":" + when
     target = store.conn.execute("SELECT target_id FROM xpengmate_import WHERE kind=%s AND source_key=%s",
                                 (track, key)).fetchone()
-    if not target:  # an overlapping native/export/legacy row was never ours to rewrite
-        return
+    if not target:
+        raise ValueError(f"{kind}: changed source projection lacks proven ownership")
     setters = ", ".join(f"{col}=%s" for col in changes)
     instant = "date" if kind == "positions" else "start_date"
     # Recast the prior source projection through PostgreSQL's destination column
@@ -787,9 +794,6 @@ def apply_snapshot(store, source, trips, sessions, positions, tyres, intervals):
         with store.conn.transaction():
             store.conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("xpengmate:" + store.vin,))
             store.prepare()
-            store.conn.execute("""CREATE TABLE IF NOT EXISTS xpengmate_snapshot (
-                car_id integer NOT NULL REFERENCES cars(id), source text NOT NULL, manifest jsonb NOT NULL,
-                PRIMARY KEY (car_id,source))""")
             prev = store.conn.execute("SELECT manifest FROM xpengmate_snapshot WHERE car_id=%s AND source=%s FOR UPDATE",
                                       (store.car_id, source)).fetchone()
             # Previously missing raw evidence can arrive later. Compare the same
@@ -797,6 +801,16 @@ def apply_snapshot(store, source, trips, sessions, positions, tyres, intervals):
             # curve, identity, or other guarded field still fails closed.
             without_curve = _snapshot_tokens("sessions", [dict(row, curve=None) for row in sessions
                 if row.get("curve") is not None]) if prev else {}
+            if not prev:
+                # An old unscoped key says who the car is, not who supplied its row.
+                # Do not mark incoming values as applied when that row will be skipped.
+                for kind, (track, _) in _SNAPSHOT_TABLES.items():
+                    keys = [store.vin + ":" + token[0] for token in manifest[kind].values()]
+                    if keys and store.conn.execute(
+                        "SELECT 1 FROM xpengmate_import WHERE kind=%s AND source_key=ANY(%s) LIMIT 1",
+                        (track, keys),
+                    ).fetchone():
+                        raise ValueError(f"{kind}: legacy source ownership is unproven")
             for kind, prior in (prev[0] if prev else {}).items():
                 current = manifest[kind]
                 if prior.keys() - current.keys():
@@ -856,7 +870,6 @@ def _run(args, locked, vin) -> int:
         print("XPENG_VIN is required", file=sys.stderr)
         return 2
 
-    api = Evconduit(supabase_url, service_key)
     store = Store(dsn, vin, capacity(args.usable_kwh),conn=locked)
     try:
         if export_zip:
@@ -868,6 +881,7 @@ def _run(args, locked, vin) -> int:
             store.prepare()
             export_enrich.enrich(store, export_zip)
             return 0
+        api = Evconduit(supabase_url, service_key)
         trips = validated_rows(api.trips(vin), vin, "trips")
         sessions = validated_rows(api.charging_sessions(vin), vin, "sessions")
         positions = validated_rows(api.positions(vin), vin, "positions")

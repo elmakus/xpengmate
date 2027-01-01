@@ -21,13 +21,13 @@ def ownership(conn,car,drive,ident):
     if not record:
         return None
     if drive:
-        foreign=conn.execute("SELECT 1 FROM positions WHERE drive_id=%s LIMIT 1",(ident,)).fetchone()
-        if foreign or any(record[0].get(k) is not None for k in
-                ("start_position_id","end_position_id","start_address_id","end_address_id","start_geofence_id","end_geofence_id")):
+        if any(record[0].get(k) is not None for k in
+               ("start_address_id","end_address_id","start_geofence_id","end_geofence_id")):
             return None
-        children=[]
+        # Links and associated samples are evidence, not permission to replace them.
+        children=conn.execute("SELECT to_jsonb(p) FROM positions p WHERE drive_id=%s ORDER BY id FOR UPDATE",(ident,)).fetchall()
     else:
-        if any(record[0].get(k) is not None for k in ("cost","address_id","geofence_id","position_id")):
+        if any(record[0].get(k) is not None for k in ("cost","address_id","geofence_id")):
             return None
         children=conn.execute("SELECT to_jsonb(c) FROM charges c WHERE charging_process_id=%s ORDER BY id LIMIT 2 FOR UPDATE",(ident,)).fetchall()
         if len(children)>1:

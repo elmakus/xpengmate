@@ -221,7 +221,11 @@ def _ticks(value: str) -> int:
     if len(frac) > 6:
         raise ValueError("export clock exceeds microsecond precision")
     tick = int(whole) * 1_000_000 + int(frac.ljust(6, "0"))
-    return -tick if sign else tick
+    tick = -tick if sign else tick
+    # UTC datetime(1,1,1) through datetime(9999,12,31,23,59,59,999999).
+    if not -62135596800000000 <= tick <= 253402300799999999:
+        raise ValueError("export clock outside supported UTC calendar")
+    return tick
 
 
 def _seconds(tick: int) -> int | float:
@@ -705,8 +709,9 @@ def _segment(zip_path: str, samples) -> ExportData:
     return data
 
 
-def parse_zip(zip_path: str) -> ExportData:
-    return _segment(zip_path, ordered_samples([zip_path]))
+def parse_zip(zip_path: str, *, verified_vin=None) -> ExportData:
+    with parse_for_import([zip_path], verified_vin=verified_vin) as (merged, _):
+        return merged.files[0]
 
 
 @contextmanager
@@ -725,8 +730,8 @@ def parse_for_import(paths, *, report_conflict=None, verified_vin=None):
         yield merged, lambda lo, hi: _ordered(db, bounds=(round(lo*1_000_000), round(hi*1_000_000)))
 
 
-def parse_files(paths: list[str], *, report_conflict=None) -> MergedExport:
+def parse_files(paths: list[str], *, report_conflict=None, verified_vin=None) -> MergedExport:
     if not paths:
         return MergedExport()
-    with parse_for_import(paths, report_conflict=report_conflict) as (merged, _):
+    with parse_for_import(paths, report_conflict=report_conflict, verified_vin=verified_vin) as (merged, _):
         return merged
