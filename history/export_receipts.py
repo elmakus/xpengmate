@@ -34,6 +34,10 @@ def lookup_receipt(conn,vin,sha):
     proof=row[1] or {}
     if proof.get("version")!=1 or proof.get("stages")!=list(STAGES):
         return {"state":"legacy_unverified","retry":False}
+    unresolved = proof.get("pending_corrections") or []
+    if unresolved:
+        return {"state":"pending_correction","committed_original":True,"retry":False,
+                "retry_files":unresolved,"stages":list(STAGES)}
     return {"state":"committed","retry":False,"stages":list(STAGES)}
 
 def overlapping_groups(entries):
@@ -53,7 +57,7 @@ def alias(conn,vin,name,sha):
                      WHERE filename=%s OR verification->'aliases' ? %s""",(name,name)).fetchone()
     if row and (row[1]!=sha or row[2]!=vin):
         raise GroupHeld("name_conflict")
-    if lookup_receipt(conn,vin,sha)["state"]!="committed":
+    if lookup_receipt(conn,vin,sha)["state"] not in ("committed","pending_correction"):
         return
     conn.execute("""UPDATE xpengmate_export_imports
                  SET verification=jsonb_set(verification,'{aliases}',(verification->'aliases') || %s::jsonb)
