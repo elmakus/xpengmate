@@ -107,9 +107,12 @@ def validated_rows(rows, vin, resource):
         if ident is not None and by_id.setdefault(str(ident), key) != key:
             raise ValueError(f"{resource}: conflicting source ID")
         if resource == "sessions":
-            for channel in ("energy_input_kwh","energy_dc_kwh"):
-                if row.get(channel) is not None and (not math.isfinite(float(row[channel])) or float(row[channel]) < 0):
-                    raise ValueError(f"sessions: invalid cumulative {channel}")
+            energy = row.get("energy_input_kwh")
+            if energy is not None and (not math.isfinite(float(energy)) or float(energy) < 0):
+                raise ValueError("sessions: invalid cumulative input energy")
+            pack = row.get("energy_dc_kwh")
+            if pack is not None and not math.isfinite(float(pack)):
+                raise ValueError("sessions: invalid pack energy")
         if resource == "positions":
             lat, lon = as_float(row.get("latitude")), as_float(row.get("longitude"))
             if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
@@ -962,7 +965,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--no-rebuild",
         action="store_true",
-        help="keep this importer's previous rows instead of re-creating them",
+        help="legacy compatibility flag; snapshot imports always preserve unowned records",
     )
     parser.add_argument("--log-level", default="INFO")
     args = parser.parse_args(argv)
