@@ -892,6 +892,45 @@ defmodule TeslaMate.ImportTest do
              Import.get_status()
   end
 
+  test "resuming a partially committed file holds it without duplicating or rewriting data" do
+    directory = tmp_import_dir!()
+    name = "012018.csv"
+    File.cp!(Path.join([@dir, "22_open_drive_at_end", name]), Path.join(directory, name))
+    {:ok, car} = create_car("OpenDrive")
+    {:ok, run} = Checkpoint.start_run(Checkpoint.source_key(directory), "Etc/UTC")
+    :ok = Checkpoint.set_car(run.id, car.id)
+    :ok = Checkpoint.capture_date_limit(run.id, nil)
+
+    {:ok, observation} =
+      Log.insert_position(car, %{date: ~U[2018-01-01 10:02:00Z], battery_level: 61})
+
+    {:ok, _} = start_supervised({Import, directory: directory})
+    import!("Etc/UTC", {:error, {:partial_csv_file, name}})
+    assert [existing] = Repo.all(Position)
+    assert existing.id == observation.id
+    assert existing.battery_level == 61
+    assert [] == Repo.all(Drive)
+    assert [] == Repo.all(State)
+    assert :running == Repo.get!(Run, run.id).status
+    assert :undefined == :global.whereis_name({Import, :vehicle, run.id, car.id})
+  end
+
+  test "changed completed source is reported before a replacement file can run" do
+    directory = tmp_import_dir!()
+    name = "012018.csv"
+    path = Path.join(directory, name)
+    File.cp!(Path.join([@dir, "22_open_drive_at_end", name]), path)
+    {:ok, fp} = Checkpoint.file_fingerprint(path)
+    {:ok, run} = Checkpoint.start_run(Checkpoint.source_key(directory), "Etc/UTC")
+    :ok = Checkpoint.complete_file(run.id, {name, fp})
+    File.write!(path, "\n", [:append])
+    {:ok, _} = start_supervised({Import, directory: directory})
+    import!("Etc/UTC", {:error, {:checkpoint_source_changed, name}})
+    assert [] == Repo.all(Car)
+    assert [] == Repo.all(Position)
+    assert :running == Repo.get!(Run, run.id).status
+  end
+
   test "discards an interrupted run and permits a fresh run" do
     directory = tmp_import_dir!()
     name = "TeslaFi12018.csv"

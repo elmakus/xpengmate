@@ -39,6 +39,7 @@ defmodule TeslaMate.Import do
     # aborts the import instead of restarting the vehicle process again.
     storage_failure_row: nil,
     recovery_hold: nil,
+    resuming?: false,
     deps: %{}
   )
 
@@ -218,6 +219,16 @@ defmodule TeslaMate.Import do
       data.recovery_hold != nil ->
         {:next_state, {:error, data.recovery_hold}, data, {:next_event, :internal, :broadcast}}
 
+      data.resuming? and not MapSet.subset?(data.completed, MapSet.new(current_file_ids(data))) ->
+        missing =
+          MapSet.difference(data.completed, MapSet.new(current_file_ids(data)))
+          |> Enum.sort()
+          |> hd()
+          |> elem(0)
+
+        {:next_state, {:error, {:checkpoint_source_changed, missing}}, data,
+         {:next_event, :internal, :broadcast}}
+
       pending == [] ->
         complete_resumed_run(data)
 
@@ -358,7 +369,7 @@ defmodule TeslaMate.Import do
         end
 
       %Run{} = run ->
-        {:ok, apply_run(data, run)}
+        {:ok, apply_run(%Data{data | resuming?: true}, run)}
     end
   end
 
@@ -406,6 +417,7 @@ defmodule TeslaMate.Import do
         car: nil,
         pids: %{},
         storage_failure_row: nil,
+        resuming?: false,
         recovery_hold: nil
     }
   end
@@ -669,6 +681,62 @@ defmodule TeslaMate.Import do
   defp start_import(%Data{} = data, %Car{} = car, streams) do
     {date_limit, data} = original_date_limit(data, car)
 
+    case if(data.resuming?, do: verify_pending_prefix(streams, car, date_limit), else: :ok) do
+      :ok ->
+        start_recorder(data, car, streams, date_limit)
+
+      {:error, reason} ->
+        {:next_state, {:error, reason}, %Data{data | recovery_hold: reason},
+         {:next_event, :internal, :broadcast}}
+    end
+  end
+
+  # File checkpoints are not row checkpoints. A previous writer may have
+  # committed part of a pending file. Establish its eligible observation
+  # window and refuse an overlap before creating either recorder process.
+  defp verify_pending_prefix(streams, car, cutoff) do
+    Enum.reduce_while(streams, :ok, fn {{name, fingerprint}, rows}, :ok ->
+      try do
+        bound = if cutoff, do: DateTime.to_unix(cutoff, :microsecond)
+
+        window =
+          Enum.reduce(rows, nil, fn
+            {:vehicle, %{drive_state: %{timestamp: ms}}, {path, _, ^fingerprint}}, acc
+            when is_integer(ms) ->
+              cond do
+                Path.basename(path) != name -> throw(:source_changed)
+                is_integer(bound) and ms * 1000 >= bound -> acc
+                is_nil(acc) -> {ms, ms}
+                true -> {min(elem(acc, 0), ms), max(elem(acc, 1), ms)}
+              end
+
+            _, acc ->
+              acc
+          end)
+
+        case window do
+          nil ->
+            {:cont, :ok}
+
+          {lo, hi} ->
+            if Log.csv_history_in_window?(
+                 car,
+                 DateTime.from_unix!(lo, :millisecond),
+                 DateTime.from_unix!(hi, :millisecond)
+               ),
+               do: {:halt, {:error, {:partial_csv_file, name}}},
+               else: {:cont, :ok}
+        end
+      rescue
+        _ in [File.Error, DBConnection.ConnectionError, Postgrex.Error] ->
+          {:halt, {:error, {:unverified_csv_file, name}}}
+      catch
+        :throw, _reason -> {:halt, {:error, {:unverified_csv_file, name}}}
+      end
+    end)
+  end
+
+  defp start_recorder(%Data{} = data, %Car{} = car, streams, date_limit) do
     {:ok, api} =
       FakeApi.start_link(
         name: {:global, {__MODULE__, :api, data.run_id, car.id}},

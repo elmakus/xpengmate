@@ -140,9 +140,26 @@ defmodule TeslaMateWeb.ImportLive.Index do
 
   defp import_error(:sessions_left_open) do
     gettext(
-      "Some drives or charges of the import could not be closed, so the import is not complete. Restart TeslaMate to try again. If you discard the interrupted import instead, they stay open."
+      "Some drives or charges of the import could not be closed, so the import is not complete. The import remains active for review; unresolved sessions cannot be discarded."
     )
   end
+
+  defp import_error({:partial_csv_file, name}),
+    do:
+      gettext("%{name} overlaps stored history; replay is paused to avoid duplicate data.",
+        name: name
+      )
+
+  defp import_error({:checkpoint_source_changed, name}),
+    do:
+      gettext(
+        "The recorded source %{name} changed or is missing. Restore the original file before retrying.",
+        name: name
+      )
+
+  defp import_error({:unverified_csv_file, name}),
+    do:
+      gettext("The contents of %{name} could not be verified. No replay was started.", name: name)
 
   defp import_error(message), do: inspect(message, pretty: true)
 

@@ -984,6 +984,27 @@ defmodule TeslaMate.Log do
     |> Repo.update()
   end
 
+  def csv_history_in_window?(%Car{id: id}, lo, hi) do
+    Repo.exists?(from p in Position, where: p.car_id == ^id and p.date >= ^lo and p.date <= ^hi) or
+      Repo.exists?(
+        from c in Charge,
+          join: s in ChargingProcess,
+          on: s.id == c.charging_process_id,
+          where: s.car_id == ^id and c.date >= ^lo and c.date <= ^hi
+      ) or
+      Enum.any?([Drive, ChargingProcess, Update], fn schema ->
+        Repo.exists?(
+          from s in schema,
+            where:
+              s.car_id == ^id and s.start_date <= ^hi and
+                (is_nil(s.end_date) or s.end_date >= ^lo)
+        )
+      end) or
+      Repo.exists?(
+        from s in State, where: s.car_id == ^id and s.start_date >= ^lo and s.start_date <= ^hi
+      )
+  end
+
   def get_latest_update_at(%Car{id: id}, %DateTime{} = date) do
     from(u in Update,
       where: u.car_id == ^id and u.start_date <= ^date,
