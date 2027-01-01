@@ -48,7 +48,7 @@ defmodule TeslaMate.Mqtt.PubSub.VehicleSubscriber do
   # This ensures backward compatibility by cleaning up stale retained messages
   # from installations before PR #4817: https://github.com/teslamate-org/teslamate/pull/4817
   defp clear_retained(car_id, namespace, publisher) do
-    Enum.each(@do_not_retain, fn key ->
+    Enum.each(@do_not_retain ++ [:latitude, :longitude, :location], fn key ->
       topic =
         ["teslamate", namespace, "cars", car_id, key]
         |> Enum.reject(&is_nil(&1))
@@ -122,7 +122,7 @@ defmodule TeslaMate.Mqtt.PubSub.VehicleSubscriber do
   # start is not published, so its retained value stays. The stored car's
   # trim badging is no observation and is always published. The location is
   # the JSON attributes topic of the Home Assistant device tracker. Clear it on
-  # observed fix loss, but not merely because a new process has started.
+  # observed fix loss. Startup also clears geometry left by the prior process.
   @publish_if_nil ~w(trim_badging)a
 
   @impl true
