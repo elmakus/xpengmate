@@ -65,8 +65,12 @@ defmodule TeslaMateWeb.SettingsLive.Index do
     {:noreply, redirect(s, to: Routes.live_path(s, __MODULE__, locale: ui))}
   end
 
-  def handle_event("change", %{"global_settings" => %{"language" => _}}, %{assigns: %{refreshing_addresses?: true}} = socket),
-    do: {:noreply, socket}
+  def handle_event(
+        "change",
+        %{"global_settings" => %{"language" => _}},
+        %{assigns: %{refreshing_addresses?: true}} = socket
+      ),
+      do: {:noreply, socket}
 
   def handle_event("change", %{"global_settings" => params}, %{assigns: assigns} = socket) do
     %GlobalSettings{language: language} = settings = assigns.global_settings.original
@@ -88,27 +92,18 @@ defmodule TeslaMateWeb.SettingsLive.Index do
   end
 
   def handle_event("change", params, %{assigns: %{car_settings: settings, car: id}} = socket) do
-    params = params["car_settings_#{id}"]
-    {^id, entry} = List.keyfind(settings, id, 0)
+    with {^id, entry} when is_integer(id) <- List.keyfind(settings, id, 0),
+         %{} = attrs <- params["car_settings_#{id}"] do
+      new_entry =
+        case Settings.update_car_settings(entry.original, attrs) do
+          {:error, changeset} -> %{entry | changeset: changeset}
+          {:ok, updated} -> %{original: updated, changeset: Settings.change_car_settings(updated)}
+        end
 
-    settings =
-      entry.original
-      |> Settings.update_car_settings(params)
-      |> case do
-        {:error, changeset} ->
-          Logger.warning(inspect(changeset))
-          List.keyreplace(settings, id, 0, {id, %{entry | changeset: changeset}})
-
-        {:ok, car_settings} ->
-          new_entry = %{
-            original: car_settings,
-            changeset: Settings.change_car_settings(car_settings)
-          }
-
-          List.keyreplace(settings, id, 0, {id, new_entry})
-      end
-
-    {:noreply, assign(socket, :car_settings, settings)}
+      {:noreply, assign(socket, :car_settings, List.keyreplace(settings, id, 0, {id, new_entry}))}
+    else
+      _ -> {:noreply, socket}
+    end
   end
 
   def handle_event("sign_out", _params, socket) do

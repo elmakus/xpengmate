@@ -2173,3 +2173,7 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Discard this interrupted import? The data it already imported is kept. A new import afterwards imports only data older than the data TeslaMate already has, which includes what this import stored. To continue this import instead, start it again with Import; if it stopped with an error, restart TeslaMate first. To start over, for example with another time zone or replaced files, restore the backup from before the import."
 msgstr ""
+
+#: lib/teslamate_web/live/settings_live/index.html.heex
+msgid "Optional Battery Health reference. An estimate requires measured charging data."
+msgstr ""

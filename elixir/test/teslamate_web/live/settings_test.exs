@@ -687,6 +687,42 @@ defmodule TeslaMateWeb.SettingsLiveTest do
       assert settings.use_streaming_api == true
     end
 
+    test "capacity uses the selected car, not its settings ID, label, registration order or stale form",
+         %{conn: conn} do
+      a = car_fixture(%{name: "same", eid: 901, vid: 901, vin: "SYNTH901"})
+      b = car_fixture(%{name: "same", eid: 902, vid: 902, vin: "SYNTH902"})
+      # The integer ids intentionally disagree with registration order.
+      a = Repo.update!(Ecto.Changeset.change(a, id: 19042))
+      b = Repo.update!(Ecto.Changeset.change(b, id: 19041))
+      {:ok, va, html} = live(conn, "/settings?car=#{a.id}")
+      assert html =~ "measured charging data"
+
+      assert ["capacity_help_#{a.id}"] ==
+               Floki.attribute(
+                 Floki.parse_document!(html),
+                 "#car_settings_#{a.id}_usable_kwh_new",
+                 "aria-describedby"
+               )
+
+      formkey = fn car -> "car_settings_#{car.id}" end
+      Settings.subscribe_to_changes(a)
+      render_change(va, :change, %{formkey.(a) => %{usable_kwh_new: "72,345"}})
+      assert_received %TeslaMate.Settings.CarSettings{usable_kwh_new: decimal("72.35")}
+      assert {:ok, vb, _} = live(conn, "/settings?car=#{b.id}")
+      render_change(vb, :change, %{formkey.(a) => %{usable_kwh_new: "88"}})
+      assert is_nil(Settings.get_car_settings!(b).usable_kwh_new)
+      render_change(vb, :change, %{formkey.(b) => %{usable_kwh_new: "80"}})
+      assert Decimal.equal?(Settings.get_car_settings!(b).usable_kwh_new, Decimal.new("80"))
+
+      assert render_change(vb, :change, %{formkey.(b) => %{usable_kwh_new: "0"}}) =~
+               "greater than"
+
+      assert Decimal.equal?(Settings.get_car_settings!(a).usable_kwh_new, Decimal.new("72.35"))
+      render_change(va, :change, %{formkey.(a) => %{usable_kwh_new: ""}})
+      assert is_nil(Settings.get_car_settings!(a).usable_kwh_new)
+      assert Decimal.equal?(Settings.get_car_settings!(b).usable_kwh_new, Decimal.new("80"))
+    end
+
     test "changes between cars", %{conn: conn} do
       one = car_fixture(id: 10001, name: "one", eid: 10001, vid: 1001, vin: "10001")
       two = car_fixture(id: 10002, name: "two", eid: 10002, vid: 1002, vin: "10002")

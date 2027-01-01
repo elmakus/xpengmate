@@ -985,8 +985,14 @@ defmodule TeslaMate.Vehicles.Vehicle do
         s when is_atom(s) -> s
       end
 
+    # This optional dashboard reference is not a logging/streaming setting.
+    # A reference-only change must not reconnect even a currently down stream.
+    operational = CarSettings.__schema__(:fields) -- [:usable_kwh_new]
+    ref_only? = old_settings.usable_kwh_new != settings.usable_kwh_new and
+      Map.take(old_settings, operational) == Map.take(settings, operational)
     data =
       case {settings, state, data} do
+        _ when ref_only? -> data
         {%CarSettings{use_streaming_api: false}, _state, %Data{stream_pid: pid}}
         when is_pid(pid) ->
           stop_stream(data)

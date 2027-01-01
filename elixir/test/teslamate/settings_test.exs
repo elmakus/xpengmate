@@ -23,6 +23,16 @@ defmodule TeslaMate.SettingsTest do
     car
   end
 
+  test "changing only a capacity reference does not start a disconnected vehicle stream" do
+    alias TeslaMate.Vehicles.Vehicle
+    original = %CarSettings{id: 91, use_streaming_api: true}
+    updated = %{original | usable_kwh_new: Decimal.new("73.45")}
+    data = %Vehicle.Data{car: %Log.Car{id: 42, settings: original}}
+    # No external dependencies are configured: connecting would fail this case.
+    assert {:keep_state, next, []} = Vehicle.handle_event(:info, updated, :driving, data)
+    assert next == %{data | car: %{data.car | settings: updated}}
+  end
+
   describe "global_settings" do
     @update_attrs %{
       unit_of_length: :mi,
@@ -159,6 +169,51 @@ defmodule TeslaMate.SettingsTest do
       assert settings.use_streaming_api == true
       assert settings.enabled == true
       assert settings.lfp_battery == false
+    end
+
+    test "optional reference validates the rounded, stored value, including non-finite and extreme inputs" do
+      _car = car_fixture()
+      [initial] = Settings.get_car_settings()
+      assert is_nil(initial.usable_kwh_new)
+
+      for {given, want} <- [
+            {"75.5", "75.50"},
+            {"72,345", "72.35"},
+            {"0.005", "0.01"},
+            {"999.99", "999.99"}
+          ] do
+        assert {:ok, s} = Settings.update_car_settings(initial, %{usable_kwh_new: given})
+        assert Decimal.equal?(s.usable_kwh_new, Decimal.new(want))
+        assert Decimal.equal?(Repo.reload!(s).usable_kwh_new, Decimal.new(want))
+      end
+
+      for invalid <- [
+            "0.004",
+            0,
+            -1,
+            "999.995",
+            "1E999999",
+            "1E-999999",
+            "oops",
+            "NaN",
+            "+Infinity",
+            Decimal.new("NaN")
+          ] do
+        assert {:error, cs} = Settings.update_car_settings(initial, %{usable_kwh_new: invalid})
+        assert Map.has_key?(errors_on(cs), :usable_kwh_new)
+      end
+
+      [stored] = Settings.get_car_settings()
+
+      assert {:ok, %CarSettings{usable_kwh_new: nil}} =
+               Settings.update_car_settings(stored, %{usable_kwh_new: ""})
+
+      for raw <- ["NaN", "0", "1000"] do
+        assert {:error, %Postgrex.Error{}} =
+                 Repo.query(
+                   "UPDATE car_settings SET usable_kwh_new=$1::text::numeric WHERE id=$2",
+                   [raw, stored.id], mode: :savepoint)
+      end
     end
 
     test "get_car_settings/0 orders results by {display_priority, id}" do
