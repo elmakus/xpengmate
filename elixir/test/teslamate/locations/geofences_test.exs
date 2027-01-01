@@ -90,7 +90,8 @@ defmodule TeslaMate.LocationsGeofencesTest do
 
       assert :ok = Locations.calculate_charge_costs(geofence)
       assert %ChargingProcess{cost: cost} = Repo.get!(ChargingProcess, id)
-      assert cost == Decimal.new("31000.00")
+      assert Repo.get!(ChargingProcess, id).charge_energy_used == Decimal.new("0.28")
+      assert cost == Decimal.new("28000.00")
     end
 
     test "create_geofence/1 with invalid data returns error changeset" do

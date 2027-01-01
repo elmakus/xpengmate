@@ -39,10 +39,11 @@ class ChargePriceQueries(unittest.TestCase):
         self.db.execute("""INSERT INTO charging_processes(id,geofence_id,charge_energy_used,duration_min,cost)
           VALUES (1,1,NULL,20,NULL),(2,2,5,NULL,NULL),(3,3,NULL,NULL,NULL),(4,4,NULL,NULL,NULL),
                  (5,1,4,10,NULL),(6,1,NULL,NULL,7),(7,1,0,8,NULL)""")
+        self.db.execute("INSERT INTO charging_processes(id,geofence_id,charge_energy_used,charge_energy_added) VALUES (8,1,4,10),(9,1,NULL,10),(10,1,-1,10)")
         for g in range(1,5):
             self.db.execute(sql, [g])
         self.assertEqual([r[0] for r in self.db.execute("SELECT cost FROM charging_processes ORDER BY id")],
-                         [None, None, 3, 0, 7, 7, 2])
+                         [None, None, 3, 0, 7, 7, 2, 7, None, None])
 
     def test_cost_per_kwh_uses_same_rows_and_handles_zero(self):
         self.db.execute("""INSERT INTO charging_processes(id,cost,charge_energy_used) VALUES

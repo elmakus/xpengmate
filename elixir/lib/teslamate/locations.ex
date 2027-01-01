@@ -342,10 +342,10 @@ defmodule TeslaMate.Locations do
              WHEN g.cost_per_unit = 0 THEN COALESCE(g.session_fee, 0)
              WHEN g.billing_type = 'per_kwh' THEN
                COALESCE(g.session_fee, 0) +
-               g.cost_per_unit * GREATEST(c.charge_energy_used, c.charge_energy_added)
+               g.cost_per_unit * CASE WHEN c.charge_energy_used >= 0 AND c.charge_energy_used < 'Infinity'::numeric THEN c.charge_energy_used END
              WHEN g.billing_type = 'per_minute' THEN
                COALESCE(g.session_fee, 0) +
-               g.cost_per_unit * c.duration_min
+               g.cost_per_unit * CASE WHEN c.duration_min >= 0 THEN c.duration_min END
         END
       FROM charging_processes c
       JOIN geofences g ON g.id = c.geofence_id

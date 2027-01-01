@@ -87,13 +87,9 @@
                 <span class="icon"><span class="mdi mdi-flash"></span></span>
               </span>
               <span class="tag">
-                {Decimal.round(
-                  Decimal.max(
-                    @charging_process.charge_energy_used || 0,
-                    @charging_process.charge_energy_added || 0
-                  ),
-                  2
-                )} kWh
+                {if @charging_process.charge_energy_used,
+                  do: gettext("%{energy} kWh (charger input)", energy: Decimal.round(@charging_process.charge_energy_used, 2)),
+                  else: gettext("%{energy} kWh (battery, not billed input)", energy: Decimal.round(@charging_process.charge_energy_added, 2))}
               </span>
             </div>
           </div>

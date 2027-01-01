@@ -39,51 +39,18 @@ defmodule TeslaMateWeb.ChargeLive.Cost do
 
   @impl true
   def handle_event("save", %{"charging_process" => params}, socket) do
-    params =
-      case params do
-        %{"cost" => cost, "mode" => "per_kwh"} when is_binary(cost) ->
-          kwh =
-            socket.assigns.charging_process
-            |> Map.take([:charge_energy_added, :charge_energy_used])
-            |> Map.values()
-            |> Enum.reject(&is_nil/1)
-            |> case do
-              [k0, k1] -> Decimal.max(k0, k1)
-              [kwh] -> kwh
-              [] -> nil
-            end
-
-          with true <- match?(%Decimal{}, kwh),
-               {cost_per_kwh, ""} <- Float.parse(cost) do
-            cost =
-              cost_per_kwh
-              |> Decimal.from_float()
-              |> Decimal.mult(kwh)
-
-            Map.put(params, "cost", cost)
-          else
-            _ -> params
-          end
-
-        %{"cost" => cost, "mode" => "per_minute"} when is_binary(cost) ->
-          with %ChargingProcess{duration_min: minutes} when is_number(minutes) <-
-                 socket.assigns.charging_process,
-               {cost_per_minute, ""} <- Float.parse(cost) do
-            cost =
-              cost_per_minute
-              |> Decimal.from_float()
-              |> Decimal.mult(minutes)
-
-            Map.put(params, "cost", cost)
-          else
-            _ -> params
-          end
-
-        %{"cost" => _} ->
-          params
+    c = Log.get_charging_process!(socket.assigns.charging_process.id)
+    result =
+      with {:ok, cost} <- submitted_total(params, c) do
+        Log.update_charging_process(c, %{cost: cost})
       end
 
-    case Log.update_charging_process(socket.assigns.charging_process, params) do
+    case result do
+      {:error, :no_quantity} ->
+        changeset = c |> ChargingProcess.changeset(%{}) |>
+          Ecto.Changeset.add_error(:cost, gettext("A recorded quantity is required for this rate. Use Total to enter an invoice amount."))
+        {:noreply, assign(socket, changeset: %{changeset | action: :update})}
+
       {:ok, charging_process} ->
         notification = create_notification(:success, gettext("Saved!"))
 
@@ -114,6 +81,22 @@ defmodule TeslaMateWeb.ChargeLive.Cost do
   end
 
   # Private
+
+  defp submitted_total(%{"mode" => mode, "cost" => cost}, cp) when mode in ["per_kwh", "per_minute"] do
+    quantity = if mode == "per_kwh", do: cp.charge_energy_used, else: cp.duration_min
+
+    with true <- is_binary(cost),
+         {%Decimal{coef: n} = rate, ""} when is_integer(n) <- Decimal.parse(cost),
+         %Decimal{} = total <- ChargingProcess.rate_total(rate, quantity) do
+      {:ok, total}
+    else
+      _ -> {:error, :no_quantity}
+    end
+  end
+
+  defp submitted_total(%{"mode" => mode}, _) when mode != "total", do: {:error, :no_quantity}
+  defp submitted_total(%{"cost" => total}, _), do: {:ok, total}
+  defp submitted_total(_, _), do: {:error, :no_quantity}
 
   defp assign_charging_process(socket, %ChargingProcess{} = c, mode \\ "total") do
     assign(socket, charging_process: c, changeset: ChargingProcess.changeset(c, %{mode: mode}))

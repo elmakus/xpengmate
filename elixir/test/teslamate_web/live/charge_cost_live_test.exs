@@ -63,11 +63,11 @@ defmodule TeslaMateWeb.ChargeLive.CostTest do
 
     test "shows either charge_energy_used or charge_energy_added", %{conn: conn} do
       cases = [
-        {%{charge_energy_used: 50.0, charge_energy_added: 48.1}, "50.00 kWh"},
-        {%{charge_energy_used: 50.0, charge_energy_added: 50.5}, "50.50 kWh"},
-        {%{charge_energy_used: nil, charge_energy_added: 50.0}, "50.00 kWh"},
-        {%{charge_energy_used: 8.5, charge_energy_added: nil}, "8.50 kWh"},
-        {%{charge_energy_used: 0.0, charge_energy_added: nil}, "0.00 kWh"}
+        {%{charge_energy_used: 50.0, charge_energy_added: 48.1}, "50.00 kWh (charger input)"},
+        {%{charge_energy_used: 50.0, charge_energy_added: 50.5}, "50.00 kWh (charger input)"},
+        {%{charge_energy_used: nil, charge_energy_added: 50.0}, "50.00 kWh (battery, not billed input)"},
+        {%{charge_energy_used: 8.5, charge_energy_added: nil}, "8.50 kWh (charger input)"},
+        {%{charge_energy_used: 0.0, charge_energy_added: nil}, "0.00 kWh (charger input)"}
       ]
 
       for {attrs, tag_str} <- cases do
@@ -239,7 +239,7 @@ defmodule TeslaMateWeb.ChargeLive.CostTest do
       %ChargingProcess{id: id} =
         charging_process_fixture(car_fixture(), %{
           cost: nil,
-          charge_energy_added: 8,
+          charge_energy_added: 18,
           charge_energy_used: 10
         })
 
@@ -267,6 +267,17 @@ defmodule TeslaMateWeb.ChargeLive.CostTest do
 
       assert [] = html |> Floki.find("#charging_process_cost") |> Floki.attribute("value")
       assert nil == Repo.get(ChargingProcess, id).cost
+    end
+
+    test "a per-kWh rate is never stored as the total without a metered quantity", %{conn: conn} do
+      cp = charging_process_fixture(car_fixture(), %{cost: 6.80, charge_energy_used: nil, charge_energy_added: 16})
+      assert {:ok, view, _} = live(conn, "/charge-cost/#{cp.id}")
+      render_submit(view, :save, %{charging_process: %{cost: "0.25", mode: "per_kwh"}})
+      assert Decimal.equal?(Repo.get!(ChargingProcess, cp.id).cost, "6.80")
+      for amount <- ["0", "-3.80"] do
+        render_submit(view, :save, %{charging_process: %{cost: amount, mode: "total"}})
+        assert Decimal.equal?(Repo.get!(ChargingProcess, cp.id).cost, amount)
+      end
     end
 
     test "allows negative charge cost", %{conn: conn} do

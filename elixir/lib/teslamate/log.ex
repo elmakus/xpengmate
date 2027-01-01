@@ -676,7 +676,18 @@ defmodule TeslaMate.Log do
     |> Repo.insert()
   end
 
-  def complete_charging_process(%ChargingProcess{} = charging_process) do
+  def complete_charging_process(%ChargingProcess{id: id}) do
+    Repo.transaction(fn ->
+      # A driver may enter an invoice while recording is still open.
+      charge = Repo.one!(from c in ChargingProcess, where: c.id == ^id, lock: "FOR UPDATE")
+      case finalize_charge(charge) do
+        {:ok, updated} -> updated
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  defp finalize_charge(charging_process) do
     charging_process = Repo.preload(charging_process, [{:car, :settings}, :geofence])
     settings = Settings.get_global_settings!()
 
@@ -868,51 +879,29 @@ defmodule TeslaMate.Log do
     end
   end
 
-  defp put_cost(stats, %ChargingProcess{} = charging_process) do
-    alias ChargingProcess, as: CP
+  # Finalizing a recording must never replace a booked total, including zero.
+  defp put_cost(stats, %ChargingProcess{cost: %Decimal{} = booked}),
+    do: Map.put(stats, :cost, booked)
 
+  defp put_cost(stats, %ChargingProcess{} = cp) do
     cost =
-      case {stats, charging_process} do
-        {%{fast_charger_type: "Tesla" <> _},
-         %CP{car: %Car{settings: %CarSettings{free_supercharging: true}}}} ->
-          0.0
-
-        {%{charge_energy_used: kwh_used, charge_energy_added: kwh_added},
-         %CP{
-           geofence: %GeoFence{
-             billing_type: :per_kwh,
-             cost_per_unit: cost_per_kwh,
-             session_fee: session_fee
-           }
-         }} ->
-          if match?(%Decimal{}, kwh_used) or match?(%Decimal{}, kwh_added) do
-            cost =
-              with %Decimal{} <- cost_per_kwh do
-                [kwh_added, kwh_used]
-                |> Enum.reject(&is_nil/1)
-                |> Enum.max(Decimal)
-                |> Decimal.mult(cost_per_kwh)
-              end
-
-            if match?(%Decimal{}, cost) or match?(%Decimal{}, session_fee) do
-              Decimal.add(session_fee || 0, cost || 0)
+      case {stats, cp} do
+        {%{fast_charger_type: "Tesla" <> _}, %{car: %Car{settings: %CarSettings{free_supercharging: true}}}} -> 0.0
+        {_, %{geofence: %GeoFence{cost_per_unit: nil, session_fee: fee}}} -> fee
+        {_, %{geofence: %GeoFence{cost_per_unit: %Decimal{coef: 0}, session_fee: fee}}} -> fee || 0
+        {_, %{geofence: %GeoFence{billing_type: kind, cost_per_unit: rate, session_fee: fee}}}
+            when kind in [:per_kwh, :per_minute] ->
+          quantity =
+            case {kind, stats[:charge_energy_used]} do
+              {:per_kwh, %Decimal{coef: n, sign: 1} = kwh} when is_integer(n) ->
+                # Match the two decimal places stored and shown by the cost editor.
+                Decimal.round(kwh, 2, :half_up)
+              {:per_kwh, kwh} -> kwh
+              {:per_minute, _} -> stats[:duration_min]
             end
-          end
-
-        {%{duration_min: minutes},
-         %CP{
-           geofence: %GeoFence{
-             billing_type: :per_minute,
-             cost_per_unit: cost_per_minute,
-             session_fee: session_fee
-           }
-         }}
-        when is_number(minutes) ->
-          cost = Decimal.mult(minutes, cost_per_minute)
-          Decimal.add(session_fee || 0, cost)
-
-        {_, _} ->
-          nil
+          with %Decimal{} = total <- ChargingProcess.rate_total(rate, quantity),
+            do: Decimal.add(total, fee || 0)
+        _ -> nil
       end
 
     Map.put(stats, :cost, cost)

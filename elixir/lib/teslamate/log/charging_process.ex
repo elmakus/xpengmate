@@ -28,6 +28,17 @@ defmodule TeslaMate.Log.ChargingProcess do
     has_many :charges, Charge
   end
 
+  # A missing or negative quantity is not a measured zero. The price may be a credit.
+  def rate_total(%Decimal{coef: c} = rate, %Decimal{coef: n} = quantity)
+      when is_integer(c) and is_integer(n) do
+    if Decimal.compare(quantity, 0) != :lt, do: Decimal.mult(rate, quantity)
+  end
+
+  def rate_total(rate, quantity) when is_integer(quantity) and quantity >= 0,
+    do: rate_total(rate, Decimal.new(quantity))
+
+  def rate_total(_, _), do: nil
+
   @doc false
   def changeset(charging_state, attrs) do
     charging_state

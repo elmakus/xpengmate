@@ -444,6 +444,25 @@ defmodule TeslaMate.LogChargingTest do
       assert {:ok, %ChargingProcess{geofence_id: ^id}} = Log.complete_charging_process(cproc)
     end
 
+    test "finishing an older recording retains a booked invoice, zero or credit" do
+      car = car_fixture()
+      for amount <- ["6.80", "0.00", "-2.00"] do
+        {:ok, original} = Log.start_charging_process(car, @valid_pos_attrs, @position_date)
+        {:ok, _} = Log.update_charging_process(original, %{cost: amount})
+        {:ok, current} = Log.complete_charging_process(original)
+        assert Decimal.equal?(current.cost, amount)
+        assert Decimal.equal?(Repo.reload!(original).cost, amount)
+      end
+    end
+
+    test "nonnegative recorded quantity, including real zero, is distinct from invalid or missing" do
+      rate = Decimal.new("-0.25")
+      assert Decimal.equal?(ChargingProcess.rate_total(rate, Decimal.new("0")), 0)
+      assert Decimal.equal?(ChargingProcess.rate_total(rate, Decimal.new("4")), -1)
+      assert is_nil(ChargingProcess.rate_total(rate, Decimal.new("-1")))
+      assert is_nil(ChargingProcess.rate_total(rate, nil))
+    end
+
     test "calculates the charge costs based on the price per kwh" do
       car = car_fixture()
 
@@ -468,7 +487,7 @@ defmodule TeslaMate.LogChargingTest do
 
       assert cproc.charge_energy_added == Decimal.from_float(12.77)
       assert cproc.charge_energy_used == Decimal.from_float(12.46)
-      assert cproc.cost == Decimal.from_float(3.19)
+      assert cproc.cost == Decimal.from_float(3.12)
     end
 
     test "calculates the charge costs based on the price per minute" do
@@ -549,7 +568,7 @@ defmodule TeslaMate.LogChargingTest do
 
       assert cproc.charge_energy_added == Decimal.from_float(12.77)
       assert cproc.charge_energy_used == Decimal.from_float(12.46)
-      assert cproc.cost == Decimal.from_float(7.98)
+      assert cproc.cost == Decimal.from_float(7.91)
     end
 
     test "fees can be zero" do
@@ -603,7 +622,7 @@ defmodule TeslaMate.LogChargingTest do
 
       assert cproc.charge_energy_added == Decimal.from_float(12.77)
       assert cproc.charge_energy_used == Decimal.from_float(12.46)
-      assert cproc.cost == Decimal.new("-1.92")
+      assert cproc.cost == Decimal.new("-1.87")
     end
 
     test "sets charge cost to zero if free supercharging is enabled" do
