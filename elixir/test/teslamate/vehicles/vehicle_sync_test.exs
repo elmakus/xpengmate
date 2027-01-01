@@ -156,7 +156,7 @@ defmodule TeslaMate.Vehicles.VehicleSyncTest do
       topic = "teslamate/cars/#{car.id}/healthy"
       assert_receive {MqttPublisherMock, {:publish, ^topic, "", [retain: true, qos: 1]}}
 
-      for key <- ~w(latitude longitude location) do
+      for key <- ~w(latitude longitude location geofence) do
         topic = "teslamate/cars/#{car.id}/#{key}"
         assert_receive {MqttPublisherMock, {:publish, ^topic, "", [retain: true, qos: 1]}}
         refute_received {MqttPublisherMock, {:publish, ^topic, _, _}}
