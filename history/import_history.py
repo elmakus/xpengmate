@@ -919,7 +919,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--no-rebuild",
         action="store_true",
-        help="keep this importer's previous rows instead of re-creating them",
+        help="legacy compatibility flag; snapshot imports always preserve unowned records",
     )
     parser.add_argument("--log-level", default="INFO")
     args = parser.parse_args(argv)

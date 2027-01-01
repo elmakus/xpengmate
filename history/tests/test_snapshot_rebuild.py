@@ -185,3 +185,23 @@ class SnapshotDBTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"legacy"):
             self.apply([dict(self.trip,distance_km=22)])
         self.assertIsNone(get());self.assertEqual(self.rows(),before)
+
+class CliModeTests(unittest.TestCase):
+    def test_enrich_only_uses_no_provider_credentials(self):
+        import import_history
+        from evconduit import EvconduitError
+        args=["--database-url","fixture","--vin","test-car","--export-zip","fixture.zip"]
+        with patch.dict(os.environ,{},clear=True),patch.object(import_history,"Store"),patch("import_history.export_enrich.resolve_zip",return_value="fixture.zip"),patch("import_history.export_enrich.enrich") as enrich:
+            self.assertEqual(import_history.main(args+["--enrich-only"]),0)
+            enrich.assert_called_once()
+            with self.assertRaises(EvconduitError):import_history.main(args)
+
+    def test_case_insensitive_provider_filter_cannot_match_another_vehicle(self):
+        from evconduit import Evconduit
+        client=Evconduit("http://synthetic.invalid","fixture")
+        with patch.object(client,"_pages",return_value=[]) as query:
+            for method in (client.trips,client.charging_sessions,client.positions,client.tyre_pressures):
+                method(" test-car ")
+                self.assertEqual(query.call_args.args[1]["vin"],"ilike.TEST-CAR")
+                for invalid in ("","*","car_%","a.b","?"):
+                    with self.assertRaises(ValueError):method(invalid)

@@ -1,6 +1,7 @@
 """Synthetic archive delivery and publication, never a vehicle endpoint."""
 import asyncio
 import io
+import json
 import tempfile
 import unittest
 import zipfile
@@ -86,7 +87,11 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
             await self.send([("second.zip",archive("c"))])
             self.assertFalse((path.parent/".done").exists())
             self.assertEqual([Path(job[0]).name for job in self.jobs],["second.zip"])
+            status=json.loads((await self.service.handle_exports_status(None)).text)
+            self.assertFalse(status["ok"]); self.assertEqual(status["failed_batches"],1)
+            self.assertFalse(json.loads((await self.service.handle_status(None)).text)["ok"])
             path.write_bytes(original);await self.service._drain_exports()
+            self.assertEqual(json.loads((await self.service.handle_exports_status(None)).text)["failed_batches"],0)
             self.assertTrue((path.parent/".done").exists())
 
     async def test_duplicate_multipart_name_rejects_without_publishing(self):

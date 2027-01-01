@@ -33,7 +33,7 @@ from typing import Any
 
 import psycopg
 from export_inbox import (MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, NameConflict, batches,
-                          claim_batch, clean_stages, committed_files, mark_done, verified_files,
+                          claim_batch, clean_stages, committed_files, failed_batches, mark_failed, mark_done, verified_files,
                           publish, stage_batch, validate_zip)
 
 try:
@@ -285,6 +285,8 @@ class HistoryService:
                              and (payload.get("source") or {}).get("complete")
                              and all(stage.get("state") == "never_run" or stage.get("ok") is True for stage in stages))
         payload["optional_weather"] = last_run.get("optional_weather", "not_checked")
+        payload["failed_batches"] = failed_batches(Path(EXPORT_UPLOAD_DIR))
+        payload["ok"] = payload["ok"] and not payload["failed_batches"]
         if last_run.get("started_at"):
             payload["last_run"]["started_at"] = last_run["started_at"]
         return web.json_response(payload)
@@ -354,7 +356,9 @@ class HistoryService:
             "running": self._export_task is not None and not self._export_task.done(),
             "last_run": stage_result(EXPORT_LAST_RUN),
             "imports": imports,
+            "failed_batches": failed_batches(Path(EXPORT_UPLOAD_DIR)),
         }
+        payload["ok"] = not (error or payload["failed_batches"])
         if error:
             payload.update(ok=False,error="receipt lookup unavailable")
         return web.json_response(payload)
@@ -449,10 +453,13 @@ class HistoryService:
                     try:
                         paths = await asyncio.to_thread(lambda: [str(p) for p in verified_files(batch)])
                     except (OSError,ValueError,KeyError,TypeError):
+                        mark_failed(batch)
                         write_json(EXPORT_LAST_RUN,{"started_at":_now(),"ok":False,"error":"published batch contents changed"})
                         continue
                     if not paths or await self._run_export_import(paths):
                         mark_done(batch)
+                    else:
+                        mark_failed(batch)
 
     async def _run_export_import(self, paths: list[str]) -> bool:
         from export_import import import_exports
