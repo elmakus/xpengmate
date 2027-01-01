@@ -10,14 +10,18 @@ defmodule TeslaApi.Stream do
     defstruct auth: nil,
               vehicle_id: nil,
               timer: nil,
+              replace_timer: nil,
               receiver: &IO.inspect/1,
               last_data: nil,
               timeouts: 0,
-              disconnects: 0
+              disconnects: 0,
+              garbled: 0
   end
 
   @columns ~w(speed odometer soc elevation est_heading est_lat est_lng power shift_state range
               est_range heading)a
+
+  @shift_states ~w(P D N R)
 
   @cacerts CAStore.file_path()
            |> File.read!()
@@ -55,9 +59,21 @@ defmodule TeslaApi.Stream do
   The column order is the one this client subscribes with.
   """
   def decode_frame!(value) when is_binary(value) do
-    Enum.zip([:time | @columns], String.split(value, ","))
-    |> Enum.into(%{})
-    |> Data.into!()
+    case decode_frame(value) do
+      {:ok, data} -> data
+      :error -> raise ArgumentError, "invalid streaming observation"
+    end
+  end
+
+  defp decode_frame(value) do
+    with [time | columns] when length(columns) == length(@columns) <- String.split(value, ","),
+         {ms, ""} when ms >= 0 <- Integer.parse(time),
+         {:ok, _timestamp} <- DateTime.from_unix(ms, :millisecond) do
+      data = Data.into!(Map.new(Enum.zip([:time | @columns], [time | columns])))
+      if valid?(data), do: {:ok, data}, else: :error
+    else
+      _ -> :error
+    end
   end
 
   def disconnect(pid) do
@@ -70,9 +86,12 @@ defmodule TeslaApi.Stream do
     {:reply, frame!(%{msg_type: "data:unsubscribe", tag: "#{vid}"}), state}
   end
 
+  # A connection ends a connection failure; what the server delivers on it
+  # is still to be seen.
   @impl true
   def handle_connect(_conn, state) do
     Logger.debug("Connection established")
+    state.receiver.(:connected)
     send(self(), :subscribe)
     {:ok, state}
   end
@@ -82,7 +101,7 @@ defmodule TeslaApi.Stream do
     Logger.debug("Subscribing …")
 
     cancel_timer(state.timer)
-    ms = exp_backoff_ms(state.timeouts, min_seconds: 10, max_seconds: 30)
+    ms = replace_after_ms(state.timeouts)
     timer = Process.send_after(self(), :timeout, ms)
 
     connect_message = %{
@@ -103,6 +122,20 @@ defmodule TeslaApi.Stream do
     end
 
     {:close, %State{state | timeouts: t + 1}}
+  end
+
+  # The connection sent garbled data and no valid frame since: the stream is
+  # blind until a valid frame arrives on a new one.
+  def handle_info({:timeout, ref, :replace}, %State{replace_timer: ref, garbled: g} = state) do
+    cancel_timer(state.timer)
+    state.receiver.({:blind, :garbled})
+
+    {:close, %State{state | garbled: g + 1}}
+  end
+
+  # A replacement that was cancelled after it had fired already
+  def handle_info({:timeout, _ref, :replace}, state) do
+    {:ok, state}
   end
 
   def handle_info({:ssl, _, _} = msg, state) do
@@ -127,15 +160,33 @@ defmodule TeslaApi.Stream do
         Logger.debug("control:hello – #{t}")
         {:ok, state}
 
-      {:ok, %{"msg_type" => "data:update", "tag" => ^tag, "value" => data}}
-      when is_binary(data) ->
-        data = decode_frame!(data)
+      {:ok, %{"msg_type" => "data:update", "tag" => ^tag, "value" => value}}
+      when is_binary(value) ->
+        case decode_frame(value) do
+          {:ok, data} ->
+            state.receiver.(data)
+            cancel_timer(state.replace_timer)
 
-        state.receiver.(data)
+            {:ok,
+             %State{
+               state
+               | last_data: data,
+                 timeouts: 0,
+                 disconnects: 0,
+                 garbled: 0,
+                 replace_timer: nil
+             }}
 
-        {:ok, %State{state | last_data: data, timeouts: 0, disconnects: 0}}
+          :error ->
+            Logger.debug("Ignored streaming observation with an invalid layout")
+            {:ok, schedule_replace(state)}
+        end
 
       {:ok, %{"msg_type" => "data:error", "tag" => ^tag, "error_type" => "vehicle_disconnected"}} ->
+        # resubscribing is up to the backoff below
+        cancel_timer(state.replace_timer)
+        state = %State{state | replace_timer: nil}
+
         case state.disconnects do
           d when d != 0 and rem(d, 10) == 0 ->
             Logger.warning("Too many disconnects from streaming API")
@@ -148,7 +199,7 @@ defmodule TeslaApi.Stream do
           d ->
             ms =
               case state do
-                %State{last_data: %Data{shift_state: s}} when s in ~w(P D N R) ->
+                %State{last_data: %Data{shift_state: s}} when s in @shift_states ->
                   exp_backoff_ms(d, base: 1.3, max_seconds: 8)
 
                 %State{} ->
@@ -207,11 +258,17 @@ defmodule TeslaApi.Stream do
   def handle_disconnect(%{reason: reason, attempt_number: n}, %State{} = state)
       when is_number(n) do
     cancel_timer(state.timer)
+    cancel_timer(state.replace_timer)
+    state = %State{state | replace_timer: nil}
+
+    # Only a connection closed here to replace it was no failure; until the
+    # next connection is made, the stream is blind.
+    unless match?({:local, :normal}, reason), do: state.receiver.({:blind, :connection})
 
     case reason do
       {:local, :normal} ->
         Logger.debug(
-          "Connection was closed (a:#{n}|t:#{state.timeouts}|d:#{state.disconnects}). Reconnecting …"
+          "Connection was closed (a:#{n}|t:#{state.timeouts}|d:#{state.disconnects}|g:#{state.garbled}). Reconnecting …"
         )
 
         {:reconnect, state}
@@ -262,6 +319,36 @@ defmodule TeslaApi.Stream do
   ## Private
 
   defp frame!(data) when is_map(data), do: {:text, Jason.encode!(data)}
+
+  # The stream server intermittently sends frames with our tag in another
+  # column layout than the one subscribed with. Such a frame is recognised by
+  # values that no column of ours can hold: a shift state other than P, D, N
+  # or R, or a coordinate out of range. It is dropped; like any frame, it
+  # resets the timeout.
+  defp valid?(%Data{shift_state: s, est_lat: lat, est_lng: lng} = data) do
+    (is_nil(s) or s in @shift_states) and within?(lat, 90) and within?(lng, 180) and
+      Enum.any?(@columns, &(not is_nil(Map.fetch!(data, &1))))
+  end
+
+  defp within?(nil, _max), do: true
+  defp within?(value, max), do: abs(value) <= max
+
+  # Such a layout can last for the whole connection, and a new connection may
+  # bring back the subscribed one. The first garbled frame on a connection
+  # schedules its replacement; later ones leave that schedule as it is, so
+  # that frames arriving several times per second cannot postpone or repeat
+  # it. The delay grows with every replacement in a row, and a valid frame
+  # cancels a scheduled replacement and resets the delay.
+  defp schedule_replace(%State{replace_timer: nil, garbled: g} = state) do
+    %State{state | replace_timer: :erlang.start_timer(replace_after_ms(g), self(), :replace)}
+  end
+
+  defp schedule_replace(%State{} = state), do: state
+
+  # How long the n-th connection in a row without valid data is kept before it
+  # is replaced, whether it stays silent or sends garbled data: both open
+  # connections to Tesla's server no more often than this.
+  defp replace_after_ms(n), do: exp_backoff_ms(n, min_seconds: 10, max_seconds: 30)
 
   defp exp_backoff_ms(n, opts) when is_number(n) and 0 <= n do
     base = Keyword.get(opts, :base, 2)

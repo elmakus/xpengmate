@@ -590,24 +590,27 @@ class TeslaMateProvider:
             return
         self._loop.create_task(self._broadcast())
 
-    async def _broadcast(self) -> None:
+    async def _broadcast(self, *, heartbeat: bool = False) -> None:
         clients = list(self._clients.items())
         if not clients:
             return
-        snapshots = self._prepared()
+        snapshots = self._source.snapshots() if heartbeat else self._prepared()
         if not snapshots:
             return
         snapshot = snapshots[0]
         if self._state_for(snapshot) != "online":
             return
-        value = stream_value(snapshot)
+        value = None if heartbeat else stream_value(snapshot)
         for ws, tag in clients:
             if getattr(ws, "closed", True):
                 self._clients.pop(ws, None)
                 continue
             try:
-                await ws.send_json(frame("data:update", tag=tag, value=value))
-                self._stream_frames += 1
+                if heartbeat:
+                    await ws.send_json(frame("control:hello", connection_timeout=30))
+                else:
+                    await ws.send_json(frame("data:update", tag=tag, value=value))
+                    self._stream_frames += 1
             except Exception:  # noqa: BLE001 - a dead socket is not an error here
                 self._clients.pop(ws, None)
 
@@ -617,7 +620,7 @@ class TeslaMateProvider:
             try:
                 await asyncio.sleep(interval)
                 if self._clients:
-                    await self._broadcast()
+                    await self._broadcast(heartbeat=True)
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - a heartbeat must never kill the task

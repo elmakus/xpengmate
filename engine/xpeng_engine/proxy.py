@@ -54,15 +54,32 @@ def checked_fix(drive):
 
 def stream_without_unproved_fields(value,columns):
     unavailable = {"est_lat", "est_lng", "range", "rated_range", "ideal_range"}
-    if not unavailable.intersection(columns):
-        return value
-    parts=value.split(",")
-    if len(parts)!=len(columns)+1:
+    parts = value.split(",")
+    if len(parts) != len(columns) + 1:
         return None
-    for i,column in enumerate(columns,1):
+    for i, column in enumerate(columns, 1):
+        cell = parts[i]
+        if column == "shift_state" and cell not in {"", "P", "D", "N", "R"}:
+            return None
+        if cell and column in {"est_lat", "est_lng"}:
+            try:
+                coord = float(cell)
+            except ValueError:
+                return None
+            limit = 90 if column == "est_lat" else 180
+            if not math.isfinite(coord) or abs(coord) > limit:
+                return None
         if column in unavailable:
-            parts[i]=""
-    return ",".join(parts)
+            parts[i] = ""
+    return ",".join(parts) if any(parts[1:]) else None
+
+
+def _retry_headers(response):
+    if response.status == 429:
+        value = response.headers.get("Retry-After", "").strip()
+        if value.isascii() and value.isdecimal() and len(value) <= 7 and int(value) <= 4294967:
+            return {"Retry-After": value}
+    return {}
 
 
 class ProviderProxy:
@@ -332,6 +349,7 @@ class ProviderProxy:
                     return web.Response(
                         status=response.status,
                         body=body,
+                        headers=_retry_headers(response),
                         content_type=response.content_type,
                     )
         except Exception as exc:  # noqa: BLE001
@@ -370,6 +388,7 @@ class ProviderProxy:
                 return web.Response(
                     status=response.status,
                     body=body,
+                    headers=_retry_headers(response),
                     content_type=response.content_type,
                 )
         except Exception as exc:  # noqa: BLE001
@@ -415,6 +434,7 @@ class ProviderProxy:
                     return web.Response(
                         status=response.status,
                         body=body,
+                        headers=_retry_headers(response),
                         content_type=response.content_type,
                     )
         except Exception as exc:  # noqa: BLE001
@@ -552,6 +572,8 @@ class ProviderProxy:
                 payload = json.loads(message.data)
             except ValueError:
                 continue
+            if not isinstance(payload, dict):
+                continue
             if payload.get("msg_type") == "data:subscribe_oauth":
                 if not self._subscribe_token_ok(payload.get("token")):
                     await ws_client.send_json(
@@ -570,6 +592,8 @@ class ProviderProxy:
                 payload["token"] = self._upstream_token
                 await ws_upstream.send_json(payload)
                 continue
+            if isinstance(payload, dict) and payload.get("msg_type") == "data:unsubscribe":
+                subscriptions.pop(str(payload.get("tag")), None)
             await ws_upstream.send_str(message.data)
 
     async def _pump_upstream(self, ws_upstream: Any, ws_client: Any, subscriptions) -> None:

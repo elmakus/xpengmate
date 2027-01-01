@@ -21,6 +21,21 @@ class NativeFreshnessTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(tesla_vehicle_state(data_age_seconds=age,mqtt_connected=connected,
                 charging=True,driving=False),"online" if active else "offline")
 
+    async def test_heartbeat_is_transport_only_but_next_source_event_is_a_measurement(self):
+        snapshot = Telemetry(vin="SYNTH", now_ms=5000, data_ms=4999,
+            data_age_seconds=1, mqtt_connected=True, raw={"instant": {"drive": {"shift_state": 1}}})
+        provider = TeslaMateProvider(StaticSource([snapshot]), ProviderOptions(token="synthetic", port=0))
+        writer = AsyncMock()
+        writer.closed = False
+        provider._clients[writer] = "test"
+        await provider._broadcast()
+        await provider._broadcast(heartbeat=True)
+        await provider._broadcast()
+        messages = [c.args[0] for c in writer.send_json.await_args_list]
+        self.assertEqual([m["msg_type"] for m in messages], ["data:update", "control:hello", "data:update"])
+        self.assertNotIn("value", messages[1])
+        self.assertEqual(provider._stream_frames, 2)
+
     async def test_vehicle_data_cannot_retimestamp_measurements_during_outage(self):
         snapshot = Telemetry(vin="SYNTH", now_ms=200000, data_ms=1000,
             data_age_seconds=199, mqtt_connected=False, raw={"instant":{"drive":{"shift_state":1}}})

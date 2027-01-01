@@ -411,7 +411,7 @@ defmodule TeslaMate.Characterization do
       streaming vehicle suspends exactly when its payloads are three minutes
       apart, and stays online otherwise.
     * A delivery is only observable with a poll in flight; a handler that
-      runs only without one (fetch_state's own result clauses) is outside
+      runs only without one (the fetch a stream control starts) is outside
       the replay.
   """
 

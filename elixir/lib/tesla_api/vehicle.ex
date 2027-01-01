@@ -116,16 +116,17 @@ defmodule TeslaApi.Vehicle do
         {:error, %Error{reason: :vehicle_unavailable, env: env}}
 
       %Tesla.Env{status: 429, headers: headers} ->
-        retry_after =
-          case Enum.find(headers, fn {key, _value} -> key == "retry-after" end) do
-            nil ->
-              "300"
-
-            {"retry-after", value} ->
-              value
+        # The timer uses milliseconds. Ignore unsupported HTTP-date or malformed
+        # values and preserve the established five-minute fallback.
+        seconds =
+          with {_, value} when is_binary(value) <- List.keyfind(headers, "retry-after", 0),
+               {n, ""} when n in 0..4_294_967 <- Integer.parse(value) do
+            n
+          else
+            _ -> 300
           end
 
-        {:error, %Error{reason: :too_many_request, message: String.to_integer(retry_after)}}
+        {:error, %Error{reason: :too_many_request, message: seconds}}
 
       %Tesla.Env{status: 403, body: %{"error" => "account disabled: EXCEEDED_LIMIT"}} ->
         # Tesla sends no retry-after header for this error, so back off for 15

@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -94,7 +95,7 @@ async def make_upstream(session_frames: list[dict]) -> tuple[web.Application, st
                     continue
                 session_frames.append(payload)
                 await ws.send_json(
-                    {"msg_type": "data:update", "tag": payload.get("tag"), "value": "1,2"}
+                    {"msg_type": "data:update", "tag": payload.get("tag"), "value": f"{int(time.time() * 1000)},4,1123.5,60"}
                 )
         return ws
 
