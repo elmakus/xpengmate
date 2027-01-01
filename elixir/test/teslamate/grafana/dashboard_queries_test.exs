@@ -71,8 +71,14 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
 
     path = Path.join(@dashboard_directory, "overview.json")
     panels = File.read!(path) |> Jason.decode!() |> Map.fetch!("panels")
-    required = %{4 => ["battery_level"], 25 => ["${preferred_range}_battery_range_km"],
-                 6 => ["odometer"], 16 => ["driver_temp_setting", "inside_temp"], 8 => ["outside_temp"]}
+
+    required = %{
+      4 => ["battery_level"],
+      25 => ["${preferred_range}_battery_range_km"],
+      6 => ["odometer"],
+      16 => ["driver_temp_setting", "inside_temp"],
+      8 => ["outside_temp"]
+    }
 
     for {id, columns} <- required do
       panel = Enum.find(panels, &(&1["id"] == id))
@@ -203,7 +209,10 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
     |> List.flatten()
     |> Enum.reject(fn block ->
       Regex.match?(~r/\bcar_id\s*=/, block) and
-        Regex.match?(~r/(?:\b(?:ideal_battery_range_km|battery_level|odometer|inside_temp|outside_temp)|\$\{preferred_range\}_battery_range_km) is not null/, block)
+        Regex.match?(
+          ~r/(?:\b(?:ideal_battery_range_km|battery_level|odometer|inside_temp|outside_temp)|\$\{preferred_range\}_battery_range_km) is not null/,
+          block
+        )
     end)
   end
 end
