@@ -1,0 +1,28 @@
+name: XPeng engine and history tests
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-elixir-and-cache-deps
+        with:
+          mix-env: test
+      - uses: $/.github/actions/setup-nix
+        with:
+          purpose: python-test
+      - name: Verify CI receipt handling
+        run: PYTHONDONTWRITEBYTECODE=1 python3 .github/ci/test_image_receipt.py
+      - name: Run Python suites with disposable PostgreSQL socket
+        run: nix shell --inputs-from . nixpkgs#postgresql_18 --command bash .github/ci/python-tests.sh

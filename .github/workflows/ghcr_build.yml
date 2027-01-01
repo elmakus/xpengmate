@@ -1,4 +1,4 @@
-name: Build GHCR images
+name: Verify GHCR image builds
 
 on:
   push:
@@ -43,122 +43,75 @@ jobs:
     if: needs.check_paths.outputs.githubfolder == 'false' || github.event_name == 'workflow_dispatch'
     uses: $/.github/workflows/check_if_pr_from_outside_repo.yml
 
-  teslamate_build:
-    name: Build images
+  xpengmate_build:
+    name: Build XPengMate images locally
     needs:
       - check_paths
       - check_if_pr_from_outside_repo
-    if: (needs.check_paths.outputs.githubfolder == 'false' && needs.check_if_pr_from_outside_repo.outputs.is_pr_from_outside_repo == 'false') || (github.event_name == 'workflow_dispatch' && needs.check_if_pr_from_outside_repo.outputs.is_pr_from_outside_repo == 'false')
+    if: (needs.check_paths.outputs.githubfolder == 'false' || github.event_name == 'workflow_dispatch') && needs.check_if_pr_from_outside_repo.outputs.is_pr_from_outside_repo == 'false'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: "linux/amd64"
-            runs_on: "ubuntu-24.04"
+          - platform: linux/amd64
+            runs_on: ubuntu-24.04
             cache_id: amd64
-          - platform: "linux/arm64"
-            runs_on: "ubuntu-24.04-arm"
+          - platform: linux/arm64
+            runs_on: ubuntu-24.04-arm
             cache_id: arm64
-
     runs-on: ${{ matrix.runs_on }}
-    timeout-minutes: 10
-    # Granted only to the jobs that push images and attest them, instead of
-    # to every job through the workflow level.
-    permissions:
-      contents: read
-      packages: write # required to push the image, cache and attestations
-      id-token: write # required to sign the attestations
-      attestations: write # required to store provenance and SBOM attestations
-      artifact-metadata: write # required to create the artifact storage records
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
-          # A pull request image is built from the head of the pull request,
-          # not from the merge commit GitHub creates by default, whose hash is
-          # in no branch. The version then shows a commit of the branch under
-          # test. Empty for other events, which keeps the default ref of the
-          # event.
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-
-      - name: Buildx
-        uses: $/.github/actions/build
+      - uses: $/.github/actions/build
         with:
-          repository_owner: ${{ github.repository_owner }}
           repository: ${{ github.repository }}
-          github_token: ${{ secrets.GITHUB_TOKEN }}
           version: ${{ github.head_ref || github.ref_name }}
           revision: ${{ steps.checkout.outputs.commit }}
-          labels: |
-            org.opencontainers.image.version=${{ github.ref || github.ref_name }}
 
-  teslamate_merge:
-    name: Merge GHCR images
+  xpengmate_merge:
+    name: Qualify the two architecture receipts
     needs:
       - check_paths
-      - teslamate_build
+      - xpengmate_build
     if: needs.check_paths.outputs.githubfolder == 'false' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Granted only to the jobs that push images and attest them, instead of
-    # to every job through the workflow level.
-    permissions:
-      contents: read
-      packages: write # required to push the manifest list and attestation
-      id-token: write # required to sign the attestation
-      attestations: write # required to store the provenance attestation
-      artifact-metadata: write # required to create the artifact storage record
-    # No checkout: `$/` loads the merge action from the running commit, and
-    # the action reads only the downloaded digests and the workflow context.
     steps:
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
         with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Merge
-        id: merge
-        uses: $/.github/actions/merge
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: $/.github/actions/merge
         with:
           image: ${{ env.REGISTRY_IMAGE }}
+          revision: ${{ steps.checkout.outputs.commit }}
 
   grafana:
-    name: Build Grafana image
+    name: Build Grafana image locally
     needs:
       - check_paths
       - check_if_pr_from_outside_repo
-    if: (needs.check_paths.outputs.githubfolder == 'false' && needs.check_if_pr_from_outside_repo.outputs.is_pr_from_outside_repo == 'false') || (github.event_name == 'workflow_dispatch' && needs.check_if_pr_from_outside_repo.outputs.is_pr_from_outside_repo == 'false')
+    if: (needs.check_paths.outputs.githubfolder == 'false' || github.event_name == 'workflow_dispatch') && needs.check_if_pr_from_outside_repo.outputs.is_pr_from_outside_repo == 'false'
     runs-on: ubuntu-24.04
-    # Granted only to the jobs that push images and attest them, instead of
-    # to every job through the workflow level.
-    permissions:
-      contents: read
-      packages: write # required to push the image and attestation
-      id-token: write # required to sign the attestation
-      attestations: write # required to store the provenance attestation
-      artifact-metadata: write # required to create the artifact storage record
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - uses: $/.github/actions/grafana
         with:
           image: ${{ env.REGISTRY_IMAGE }}/grafana
-          labels: |
-            org.opencontainers.image.version=${{ github.ref || github.ref_name }}
+          revision: ${{ steps.checkout.outputs.commit }}
 
-  # The single required status check for this workflow in the ruleset for
-  # main, since a ruleset can only require jobs, not whole workflows.
+  # Named result for maintainers to consider for an approved fork ruleset.
   # `if: always()` is required: without it, this job is skipped when a needed
   # job fails, and a skipped required check counts as passing. Needed jobs
   # skipped by their conditions, such as the builds for pull requests from
@@ -170,8 +123,8 @@ jobs:
     needs:
       - check_paths
       - check_if_pr_from_outside_repo
-      - teslamate_build
-      - teslamate_merge
+      - xpengmate_build
+      - xpengmate_merge
       - grafana
     if: always()
     runs-on: ubuntu-24.04
@@ -183,5 +136,5 @@ jobs:
       - name: Fail if the run was held back for .github changes
         if: needs.check_paths.outputs.githubfolder == 'true' && github.event_name != 'workflow_dispatch' && github.event_name != 'push'
         run: |
-          echo "::error::This run was held back because the change touches .github/. A maintainer verifies it with a workflow_dispatch run on the branch, whose checks do not show on the pull request, and then merges via the ruleset bypass."
+          echo "::error::This run was held back because the change touches .github/. A maintainer must separately verify the exact integration head under the repository policy."
           exit 1
