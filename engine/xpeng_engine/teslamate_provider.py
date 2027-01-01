@@ -145,7 +145,6 @@ class _CarState:
     charge_start_range_miles: float | None = None
     energy_added_kwh: float | None = None
     range_added_miles: float | None = None
-    seen_charge_session: bool = False
 
     @classmethod
     def for_vin(cls, vin: str) -> "_CarState":
@@ -391,7 +390,6 @@ class TeslaMateProvider:
         range_miles = km_to_miles(range_km)
         if not car.charging:
             car.charging = True
-            car.seen_charge_session = True
             car.charge_start_soc = soc
             car.charge_start_range_miles = range_miles
             car.energy_added_kwh = 0.0
@@ -414,7 +412,7 @@ class TeslaMateProvider:
         self, snapshot: Telemetry
     ) -> tuple[float | None, float | None]:
         car = self._cars.get(snapshot.vin)
-        if car is None or not car.seen_charge_session:
+        if car is None or not car.charging:
             return None, None
         return car.energy_added_kwh, car.range_added_miles
 

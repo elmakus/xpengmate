@@ -64,7 +64,9 @@ defmodule TeslaMateWeb.ChargeLive.CostTest do
       cases = [
         {%{charge_energy_used: 50.0, charge_energy_added: 48.1}, "50.00 kWh"},
         {%{charge_energy_used: 50.0, charge_energy_added: 50.5}, "50.50 kWh"},
-        {%{charge_energy_used: nil, charge_energy_added: 50.0}, "50.00 kWh"}
+        {%{charge_energy_used: nil, charge_energy_added: 50.0}, "50.00 kWh"},
+        {%{charge_energy_used: 8.5, charge_energy_added: nil}, "8.50 kWh"},
+        {%{charge_energy_used: 0.0, charge_energy_added: nil}, "0.00 kWh"}
       ]
 
       for {attrs, tag_str} <- cases do
