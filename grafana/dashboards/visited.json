@@ -314,7 +314,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n\tsum(charge_energy_added) as \"Total Energy added\",\n\tSUM(greatest(charge_energy_added, charge_energy_used)) AS \"Total Energy used\",\n\tSUM(charge_energy_added) * 100 / SUM(greatest(charge_energy_added, charge_energy_used)) AS \"Charging Efficiency\"\nFROM\n\tcharging_processes\nWHERE\n\tcar_id = $car_id AND $__timeFilter(start_date) AND charge_energy_added > 0.01",
+          "rawSql": "SELECT\n  SUM(charge_energy_added) FILTER (WHERE charge_energy_added >= 0) AS \"Total Energy added\",\n  SUM(charge_energy_used) FILTER (WHERE charge_energy_used >= 0) AS \"Total Energy used\",\n  100 * SUM(charge_energy_added) FILTER (WHERE charge_energy_added >= 0 AND charge_energy_used > 0)\n      / NULLIF(SUM(charge_energy_used) FILTER (WHERE charge_energy_added >= 0 AND charge_energy_used > 0), 0) AS \"Charging Efficiency\"\nFROM charging_processes\nWHERE car_id = $car_id AND $__timeFilter(start_date)",
           "refId": "A",
           "sql": {
             "columns": [
@@ -335,7 +335,8 @@
           }
         }
       ],
-      "type": "stat"
+      "type": "stat",
+      "description": "Energy totals sum each recorded quantity independently. Charging efficiency uses only sessions with both battery energy and positive recorded input."
     },
     {
       "datasource": {

@@ -694,7 +694,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  sum((start_${preferred_range}_range_km - end_${preferred_range}_range_km) * car.efficiency * 1000) / \n  nullif(convert_km(sum(distance)::numeric, '$length_unit'), 0) as \"consumption_$length_unit\"\nFROM drives\nJOIN cars car ON car.id = car_id\nWHERE start_${preferred_range}_range_km IS NOT NULL AND end_${preferred_range}_range_km IS NOT NULL AND car.efficiency IS NOT NULL AND distance > 0 AND $__timeFilter(start_date) AND car_id = $car_id",
+          "rawSql": "WITH verified_ranges AS (\n  -- Current XPeng data has no per-drive fixed-range and energy-factor attestation.\n  SELECT NULL::int AS car_id, NULL::int AS drive_id, NULL::numeric AS kwh_per_km WHERE FALSE\n)\nSELECT\n  sum((start_${preferred_range}_range_km - end_${preferred_range}_range_km) * vr.kwh_per_km * 1000) / \n  nullif(convert_km(sum(distance)::numeric, '$length_unit'), 0) as \"consumption_$length_unit\"\nFROM drives\nJOIN verified_ranges vr ON vr.car_id = drives.car_id AND vr.drive_id = drives.id\nWHERE start_${preferred_range}_range_km IS NOT NULL AND end_${preferred_range}_range_km IS NOT NULL AND vr.kwh_per_km > 0 AND distance > 0 AND $__timeFilter(start_date) AND drives.car_id = $car_id",
           "refId": "A",
           "sql": {
             "columns": [
@@ -716,7 +716,8 @@
         }
       ],
       "title": "Ø Consumption (net)",
-      "type": "stat"
+      "type": "stat",
+      "description": "Estimated range changes are not measured kWh. Without verified energy evidence, consumption is unavailable; recorded activity remains unchanged."
     },
     {
       "datasource": {
@@ -797,7 +798,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "WITH d AS (\n\tSELECT\n\t\tc.car_id,\n\t\tlag(end_${preferred_range}_range_km) OVER (ORDER BY start_date) - start_${preferred_range}_range_km AS range_loss,\n\t\tp.odometer - lag(p.odometer) OVER (ORDER BY start_date) AS distance\n\tFROM charging_processes c\n\tLEFT JOIN positions p ON p.id = c.position_id \n\tWHERE\n\t  end_date IS NOT NULL AND\n\t  c.car_id = $car_id AND\n\t  $__timeFilter(start_date)\n\tORDER BY start_date\n),\n\nrange_loss_between_charges AS (\n  SELECT sum(range_loss) AS range_loss\n  FROM d\n  WHERE distance >= 0 AND range_loss >= 0\n  GROUP BY car_id\n),\n\ncharge_dates AS (\n\tSELECT\n\t\tmin(start_date) as first_charge,\n\t\tmax(end_date) as last_charge\n\tFROM\n\t\tcharging_processes\n\tWHERE\n\t\tend_date IS NOT NULL\n\t\tAND car_id = $car_id\n\t\tAND $__timeFilter(start_date)\n),\n\nrange_loss_before_first_charge AS (\n\tSELECT\n\t\tmax(${preferred_range}_battery_range_km) - min(${preferred_range}_battery_range_km) AS range_loss\n\tFROM positions, charge_dates\n\tWHERE\n\t\tcar_id = $car_id\n\t\tAND $__timeFilter(date)\n\t\tAND ((select first_charge from charge_dates) is null OR date < (select first_charge from charge_dates))\n),\n\nrange_loss_after_last_charge AS (\n\tSELECT\n\t\tmax(${preferred_range}_battery_range_km) - min(${preferred_range}_battery_range_km) AS range_loss\n\tFROM positions, charge_dates\n\tWHERE\n\t\tcar_id = $car_id\n\t\tAND $__timeFilter(date)\n\t\tAND date > (select last_charge from charge_dates)\t\n),\n\ntotal_range_loss AS (\n  SELECT sum(range_loss) as range_loss\n  FROM (\n    SELECT range_loss FROM range_loss_between_charges\n    UNION ALL\n    SELECT range_loss FROM range_loss_before_first_charge\n    UNION ALL\n    SELECT range_loss FROM range_loss_after_last_charge\n  ) r\n),\n\ndistance AS (\n  SELECT max(odometer) - min(odometer) as distance\n  FROM positions\n  WHERE car_id = $car_id AND $__timeFilter(date)\n)\n\nSELECT \n  NULLIF(range_loss, 0) * (c.efficiency * 1000) / convert_km(NULLIF(distance::numeric, 0), '$length_unit') as \"consumption_$length_unit\"\nFROM total_range_loss, distance\nLEFT JOIN cars c ON c.id = $car_id",
+          "rawSql": "SELECT NULL::numeric AS \"consumption_$length_unit\" -- No verified gross battery energy for the selected period.",
           "refId": "A",
           "sql": {
             "columns": [
@@ -819,7 +820,8 @@
         }
       ],
       "title": "Ø Consumption (gross)",
-      "type": "stat"
+      "type": "stat",
+      "description": "Estimated range changes are not measured kWh. Without verified energy evidence, consumption is unavailable; recorded activity remains unchanged."
     },
     {
       "datasource": {

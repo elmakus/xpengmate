@@ -854,7 +854,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT  CASE WHEN charge_energy_added IS NULL OR charge_energy_used IS NULL OR charge_energy_used = 0 THEN NULL ELSE LEAST(charge_energy_added / NULLIF(charge_energy_used, 0), 1.0) * 100 END AS \"Efficiency\"\r\nFROM  charging_processes where id = $charging_process_id AND car_id = $car_id",
+          "rawSql": "SELECT  CASE WHEN charge_energy_added >= 0 AND charge_energy_used > 0 THEN charge_energy_added / charge_energy_used * 100 END AS \"Efficiency\"\r\nFROM  charging_processes where id = $charging_process_id AND car_id = $car_id",
           "refId": "C",
           "sql": {
             "columns": [
@@ -876,7 +876,8 @@
         }
       ],
       "title": "Charge Energy",
-      "type": "stat"
+      "type": "stat",
+      "description": "Recorded battery energy divided by recorded charger input. A value above 100% means the measurements disagree; no value is shown without both quantities."
     },
     {
       "datasource": {

@@ -2077,7 +2077,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n\t(start_${preferred_range}_range_km - end_${preferred_range}_range_km) * car.efficiency\nFROM\n\tdrives d\nJOIN cars car ON car.id = car_id\nWHERE\n\td.id = $drive_id;",
+          "rawSql": "WITH verified_ranges AS (\n  -- Current XPeng data has no per-drive fixed-range and energy-factor attestation.\n  SELECT NULL::int AS car_id, NULL::int AS drive_id, NULL::numeric AS kwh_per_km WHERE FALSE\n)\nSELECT\n\t(start_${preferred_range}_range_km - end_${preferred_range}_range_km) * vr.kwh_per_km\nFROM\n\tdrives d\nLEFT JOIN verified_ranges vr ON vr.car_id = d.car_id AND vr.drive_id = d.id AND vr.kwh_per_km > 0\nWHERE\n\td.id = $drive_id AND d.car_id = $car_id;",
           "refId": "A",
           "sql": {
             "columns": [
@@ -2099,7 +2099,8 @@
         }
       ],
       "title": "Energy consumed (net)",
-      "type": "stat"
+      "type": "stat",
+      "description": "Estimated range changes are not measured kWh. Without verified energy evidence, consumption is unavailable; recorded activity remains unchanged."
     },
     {
       "datasource": {
@@ -2285,7 +2286,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "select\n\t(start_${preferred_range}_range_km - end_${preferred_range}_range_km) * car.efficiency * 1000 /\n\t  convert_km(distance::numeric, '$length_unit') as \"$length_unit\"\nfrom drives d\nJOIN cars car ON car.id = car_id\nwhere d.id = $drive_id;",
+          "rawSql": "WITH verified_ranges AS (\n  -- Current XPeng data has no per-drive fixed-range and energy-factor attestation.\n  SELECT NULL::int AS car_id, NULL::int AS drive_id, NULL::numeric AS kwh_per_km WHERE FALSE\n)\nselect\n\t(start_${preferred_range}_range_km - end_${preferred_range}_range_km) * vr.kwh_per_km * 1000 /\n\t  NULLIF(convert_km(distance::numeric, '$length_unit'),0) as \"$length_unit\"\nfrom drives d\nLEFT JOIN verified_ranges vr ON vr.car_id = d.car_id AND vr.drive_id = d.id AND vr.kwh_per_km > 0\nwhere d.id = $drive_id AND d.car_id = $car_id;",
           "refId": "A",
           "sql": {
             "columns": [
@@ -2307,7 +2308,8 @@
         }
       ],
       "title": "Consumption (net)",
-      "type": "stat"
+      "type": "stat",
+      "description": "Estimated range changes are not measured kWh. Without verified energy evidence, consumption is unavailable; recorded activity remains unchanged."
     },
     {
       "datasource": {
