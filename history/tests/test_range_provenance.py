@@ -22,7 +22,7 @@ class ChargeRangeTest(unittest.TestCase):
             ident=c.execute("INSERT INTO charging_processes(car_id,start_date,end_date) VALUES (%s,%s,%s) RETURNING id",
                             (imp.store.car_id,now,now)).fetchone()[0]
             event=Charge(start=now.timestamp()-360,end=now.timestamp(),soc_end=42,range_end=None,
-                         energy_dc_kwh=0.8,energy_input_kwh=1.0,power_sum=20.0,power_samples=2,peak_power_kw=10.0)
+                         energy_dc_kwh=0.8,energy_input_kwh=1.0,input_seconds=360,pack_seconds=360,power_sum=20.0,power_samples=2,peak_power_kw=10.0)
             imp._insert_charge_sample(c,ident,event)
             actual=c.execute("SELECT charge_energy_added,battery_level,ideal_battery_range_km,rated_battery_range_km FROM charges WHERE charging_process_id=%s",(ident,)).fetchall()
             self.assertEqual([(float(e),soc,i,r) for e,soc,i,r in actual],[(0.8,42,None,None)])

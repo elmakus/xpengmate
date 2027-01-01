@@ -32,6 +32,10 @@ def ownership(conn,car,drive,ident):
         children=conn.execute("SELECT to_jsonb(c) FROM charges c WHERE charging_process_id=%s ORDER BY id LIMIT 2 FOR UPDATE",(ident,)).fetchall()
         if len(children)>1:
             return None
+        # This independently stored evidence is part of the write-ownership proof too.
+        coverage = conn.execute("SELECT to_jsonb(q) FROM xpengmate_export_charge_coverage q WHERE charging_process_id=%s FOR UPDATE", (ident,)).fetchone()
+        if coverage:
+            children.append(coverage)
     return digest([record[0],children])
 
 def uninterrupted(samples,event,drive):

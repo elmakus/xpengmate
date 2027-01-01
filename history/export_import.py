@@ -337,8 +337,8 @@ class Importer:
             values=(
                     dt.datetime.fromtimestamp(charge.start, dt.timezone.utc).replace(tzinfo=None),
                     dt.datetime.fromtimestamp(charge.end, dt.timezone.utc).replace(tzinfo=None),
-                    charge.energy_dc_kwh,
-                    charge.energy_input_kwh,
+                    charge.full_pack_kwh,
+                    charge.full_input_kwh,
                     charge.soc_start,
                     charge.soc_end,
                     round(charge.duration_seconds / 60),
@@ -358,6 +358,15 @@ class Importer:
             else:
                 cur.execute(f"UPDATE charging_processes SET {','.join(k+'=%s' for k in columns)} WHERE id=%s AND car_id=%s RETURNING id",(*values,replace_id,self.store.car_id))
             charge_id = int(cur.fetchone()[0])
+            cur.execute("""
+                INSERT INTO xpengmate_export_charge_coverage
+                    (charging_process_id,duration_s,input_s,pack_s,input_observed_kwh,pack_observed_kwh)
+                VALUES (%s,%s,%s,%s,%s,%s)
+                ON CONFLICT(charging_process_id) DO UPDATE SET
+                    duration_s=excluded.duration_s,input_s=excluded.input_s,pack_s=excluded.pack_s,
+                    input_observed_kwh=excluded.input_observed_kwh,pack_observed_kwh=excluded.pack_observed_kwh
+                """, (charge_id, charge.duration_seconds, charge.input_seconds, charge.pack_seconds,
+                      charge.energy_input_kwh, charge.energy_dc_kwh))
             # No native sample can be removed here: receipt fingerprints cover the
             # whole row and all children, and only our own synthetic projection was recorded.
             if replace_id is not None:
@@ -373,7 +382,10 @@ class Importer:
 
     def _insert_charge_sample(self, cur, charge_id: int, charge: Charge, replace_id=None) -> None:
         """Record only quantities established by the export; port power is not a connector type."""
-        if charge.energy_dc_kwh is None or not charge.power_samples:
+        if charge.full_pack_kwh is None or charge.full_input_kwh is None or not charge.power_samples:
+            if replace_id is not None:
+                # Caller has verified ownership/fingerprint of this synthetic sample.
+                cur.execute("DELETE FROM charges WHERE id=%s AND charging_process_id=%s", (replace_id,charge_id))
             _LOGGER.info("Leaving summary without a sample: required pack energy or port power unavailable")
             return
         columns="date battery_level usable_battery_level charge_energy_added charger_power ideal_battery_range_km rated_battery_range_km charging_process_id".split()
