@@ -46,3 +46,15 @@ class ExportIdentityTests(unittest.TestCase):
                              ([[TARGET], [TARGET], [TARGET]], "timer,unknown")):
             with self.subTest(header=header), self.assertRaises(ValueError):
                 validate_identity(self.archive(rows, header), TARGET, [TARGET])
+
+    def test_distinct_members_accept_realistic_prefix_and_numbered_parts_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"source.zip"
+            with zipfile.ZipFile(p,"w") as z:
+                for name in DATASETS:
+                    for suffix in (".csv","_part1.csv"):
+                        z.writestr("export/synthetic_eu_"+name+suffix,"timer,vin\n1000,"+TARGET+"\n")
+            validate_identity(p,TARGET,[TARGET])
+            with zipfile.ZipFile(p,"a") as z:
+                z.writestr("export/synthetic_eu_driving_status_di_partunknown.csv","timer,vin\n1001,"+TARGET+"\n")
+            with self.assertRaises(ValueError):validate_identity(p,TARGET,[TARGET])
