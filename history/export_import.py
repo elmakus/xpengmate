@@ -322,8 +322,8 @@ class Importer:
                 (
                     dt.datetime.fromtimestamp(charge.start, dt.timezone.utc).replace(tzinfo=None),
                     dt.datetime.fromtimestamp(charge.end, dt.timezone.utc).replace(tzinfo=None),
-                    charge.energy_dc_kwh,
-                    charge.energy_input_kwh,
+                    charge.full_pack_kwh,
+                    charge.full_input_kwh,
                     charge.soc_start,
                     charge.soc_end,
                     round(charge.duration_seconds / 60),
@@ -340,6 +340,15 @@ class Importer:
                 ),
             )
             charge_id = int(cur.fetchone()[0])
+            cur.execute("""
+                INSERT INTO xpengmate_export_charge_coverage
+                    (charging_process_id,duration_s,input_s,pack_s,input_observed_kwh,pack_observed_kwh)
+                VALUES (%s,%s,%s,%s,%s,%s)
+                ON CONFLICT(charging_process_id) DO UPDATE SET
+                    duration_s=excluded.duration_s,input_s=excluded.input_s,pack_s=excluded.pack_s,
+                    input_observed_kwh=excluded.input_observed_kwh,pack_observed_kwh=excluded.pack_observed_kwh
+                """, (charge_id, charge.duration_seconds, charge.input_seconds, charge.pack_seconds,
+                      charge.energy_input_kwh, charge.energy_dc_kwh))
             self._insert_charge_sample(cur, charge_id, charge)
             self.store.remember("export-charge", charge.key(), charge_id)
             self._last_charge_id = charge_id
@@ -348,7 +357,7 @@ class Importer:
 
     def _insert_charge_sample(self, cur, charge_id: int, charge: Charge) -> None:
         """Record only quantities established by the export; port power is not a connector type."""
-        if charge.energy_dc_kwh is None or charge.range_end is None:
+        if charge.full_pack_kwh is None or charge.full_input_kwh is None or charge.range_end is None:
             _LOGGER.info("Leaving summary without a sample: required pack energy or range unavailable")
             return
         cur.execute(

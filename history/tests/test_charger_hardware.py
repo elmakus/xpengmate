@@ -29,8 +29,7 @@ class ChargerEvidenceTests(unittest.TestCase):
                 c.execute("INSERT INTO charges(charging_process_id,date,charger_power,charger_phases,fast_charger_present,ideal_battery_range_km,charge_energy_added) VALUES (%s,%s,%s,%s,%s,50,1)",(cp,a,power,phases,fast))
             extra=c.execute("INSERT INTO charging_processes(car_id,start_date,end_date) VALUES (%s,%s,%s) RETURNING id",
                             (store.car_id,t+dt.timedelta(hours=5),t+dt.timedelta(hours=6))).fetchone()[0]
-            from types import SimpleNamespace
-            sample=SimpleNamespace(start=1000,end=1060,soc_end=40,range_end=55,energy_dc_kwh=.8,power_samples=61,mean_power_kw=22,peak_power_kw=22)
+            sample=Charge(start=1000,end=1060,soc_end=40,range_end=55,energy_dc_kwh=.8,energy_input_kwh=1,input_seconds=60,pack_seconds=60,power_samples=61,power_sum=1342,peak_power_kw=22)
             Importer._insert_charge_sample(None,c.cursor(),extra,sample)
         back=Backfill(dsn,vin,80,geocode=False);self.addCleanup(back.conn.close);back.run(None)
         with psycopg.connect(dsn) as c:
