@@ -71,6 +71,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
               pre_online_check: :idle,
               # DB records for active vehicle states (previously embedded in state tuples)
               current_drive: nil,
+              newest_drive_position: nil,
               current_charging_process: nil,
               current_update: nil,
               # Sub-state while :driving: :available | {:unavailable, n} | {:offline, last_vehicle}.
@@ -443,10 +444,17 @@ defmodule TeslaMate.Vehicles.Vehicle do
              vehicle_state: %VehicleState{},
              vehicle_config: %VehicleConfig{}
            }, %Data{}} ->
-            log_service_mode_transition(data.last_response, vehicle, data.car.id)
+            # A delayed drive poll is historical, not the new display state.
+            data =
+              if state == :driving and data.driving_status == :available and
+                   historical_drive_poll?(vehicle.drive_state.timestamp, data) do
+                data
+              else
+                log_service_mode_transition(data.last_response, vehicle, data.car.id)
+                %Data{data | last_response: vehicle, shown: observe_poll(vehicle, data)}
+              end
 
-            {:keep_state,
-             %Data{data | last_response: vehicle, shown: observe_poll(vehicle, data)},
+            {:keep_state, data,
              [broadcast_fetch(false), {:next_event, :internal, {:update, {:online, vehicle}}}]}
 
           # Handle fetch of vehicle/id (non-vehicle_data)
@@ -813,13 +821,16 @@ defmodule TeslaMate.Vehicles.Vehicle do
       ) do
     case stream_data do
       %Stream.Data{shift_state: shift_state} when shift_state in ~w(D N R) ->
-        {:ok, _position} =
+        {:ok, position} =
           call(data.deps.log, :insert_position, [drv, create_position(stream_data, data)])
 
-        vehicle = merge(data.last_response, stream_data)
-        now = data.deps.clock.utc_now()
+        vehicle =
+          if moved_after?(position.date, data),
+            do: data.last_response,
+            else: merge(data.last_response, stream_data)
 
-        {:keep_state, %{data | last_used: now, last_response: vehicle}}
+        data = remember_drive_position(data, position)
+        {:keep_state, %{data | last_used: data.deps.clock.utc_now(), last_response: vehicle}}
 
       %Stream.Data{} ->
         {:keep_state_and_data, schedule_fetch(0, data)}
@@ -1301,7 +1312,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
         timeout_drive(drive, data)
 
         {:next_state, :driving,
-         %{data | last_used: data.deps.clock.utc_now(), current_drive: nil},
+         %{data | last_used: data.deps.clock.utc_now(), current_drive: nil, newest_drive_position: nil},
          [broadcast_summary(), schedule_fetch(30, data)]}
 
       _min ->
@@ -1395,35 +1406,20 @@ defmodule TeslaMate.Vehicles.Vehicle do
         :internal,
         {:update, {:online, vehicle}},
         :driving,
-        %Data{driving_status: :available, current_drive: drv} = data
+        %Data{driving_status: :available} = data
       ) do
     interval = if stream_reliable?(data), do: default_interval(), else: driving_interval()
 
     case vehicle do
       %Vehicle{drive_state: %Drive{shift_state: shift_state}} when shift_state in ~w(D N R) ->
-        {:ok, _pos} =
-          call(data.deps.log, :insert_position, [drv, create_position(vehicle, data)])
-
-        {:keep_state, %{data | last_used: data.deps.clock.utc_now()},
-         [broadcast_summary(), schedule_fetch(interval, data)]}
+        continue_drive(create_position(vehicle, data), interval, data)
 
       %Vehicle{drive_state: %Drive{shift_state: shift_state}} when shift_state in [nil, "P"] ->
-        {:ok, {pos, %Log.Drive{distance: km, duration_min: min}}} =
-          Repo.transaction(fn ->
-            {:ok, pos} =
-              call(data.deps.log, :insert_position, [drv, create_position(vehicle, data)])
+        position = create_position(vehicle, data)
 
-            {:ok, drive} =
-              finish_session(data, drv, :close_drive, [[lookup_address: !data.import?]])
-
-            {pos, drive}
-          end)
-
-        Logger.info("End of drive initiated by: #{inspect(vehicle.drive_state)}")
-        Logger.info("Driving / Ended / #{km && round(km)} km – #{min} min", car_id: data.car.id)
-
-        {:next_state, :start, reset_activity(%{data | last_used: data.deps.clock.utc_now()}),
-         {:next_event, :internal, {:update, {:online, vehicle}, {:stored, pos}}}}
+        if moved_after?(position.date, data),
+          do: continue_drive(position, interval, data),
+          else: end_drive(vehicle, position, data)
 
       %Vehicle{drive_state: nil} ->
         Logger.warning("drive_state is nil!", car_id: data.car.id)
@@ -2296,16 +2292,59 @@ defmodule TeslaMate.Vehicles.Vehicle do
   defp start_drive(position, %DateTime{} = date, %Data{car: car, deps: deps} = data) do
     Logger.info("Driving / Start", car_id: car.id)
 
-    {:ok, drive} =
+    {:ok, {drive, pos}} =
       Repo.transaction(fn ->
         {:ok, drive} = open_drive(data, position.date)
-        {:ok, _pos} = call(deps.log, :insert_position, [drive, position])
-        drive
+        {:ok, pos} = call(deps.log, :insert_position, [drive, position])
+        {drive, pos}
       end)
+
+    data = %{data | newest_drive_position: pos}
 
     data = %Data{data | last_state_change: date, last_used: data.deps.clock.utc_now()}
 
     {drive, data}
+  end
+
+  defp historical_drive_poll?(timestamp, data) when is_integer(timestamp),
+    do: moved_after?(parse_timestamp(timestamp), data)
+
+  defp historical_drive_poll?(_timestamp, _data), do: false
+
+  defp moved_after?(%DateTime{} = date, %Data{newest_drive_position: %Log.Position{date: latest}}),
+    do: DateTime.after?(latest, date)
+
+  defp moved_after?(_date, _data), do: false
+
+  defp remember_drive_position(data, %Log.Position{date: date} = position) do
+    if moved_after?(date, data), do: data, else: %{data | newest_drive_position: position}
+  end
+
+  defp continue_drive(attrs, interval, %Data{current_drive: drive} = data) do
+    {:ok, position} = call(data.deps.log, :insert_position, [drive, attrs])
+    data = remember_drive_position(data, position)
+
+    {:keep_state, %{data | last_used: data.deps.clock.utc_now()},
+     [broadcast_summary(), schedule_fetch(interval, data)]}
+  end
+
+  defp end_drive(vehicle, position, %Data{current_drive: drv} = data) do
+    {:ok, {pos, %Log.Drive{distance: km, duration_min: min}}} =
+      Repo.transaction(fn ->
+        {:ok, pos} =
+          call(data.deps.log, :insert_position, [drv, position])
+
+        {:ok, drive} =
+          finish_session(data, drv, :close_drive, [[lookup_address: !data.import?]])
+
+        {pos, drive}
+      end)
+
+    Logger.info("End of drive initiated by: #{inspect(vehicle.drive_state)}")
+    Logger.info("Driving / Ended / #{km && round(km)} km – #{min} min", car_id: data.car.id)
+
+    {:next_state, :start, reset_activity(%{data | last_used: data.deps.clock.utc_now()}),
+     {:next_event, :internal, {:update, {:online, vehicle}, {:stored, pos}}}}
   end
 
   # The DB records and the driving sub-state must not outlive their state:
@@ -2314,6 +2353,7 @@ defmodule TeslaMate.Vehicles.Vehicle do
     %Data{
       data
       | current_drive: nil,
+        newest_drive_position: nil,
         current_charging_process: nil,
         current_update: nil,
         driving_status: nil
