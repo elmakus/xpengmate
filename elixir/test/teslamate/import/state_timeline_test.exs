@@ -50,6 +50,12 @@ defmodule TeslaMate.Import.StateTimelineTest do
     assert {:ok, existing} =
              Log.car_for_csv(%{eid: c.eid, vid: c.vid, vin: c.vin, name: "Old Name"})
 
+    assert {:ok, existing_again} =
+             Log.car_for_csv(%{eid: 999_999, vid: Integer.to_string(c.vid), vin: c.vin})
+
+    assert existing_again.id == c.id
+    assert existing_again.eid == c.eid
+    assert {:error, :vehicle_conflict} = Log.car_for_csv(%{eid: d.eid, vid: c.vid, vin: c.vin})
     assert existing.name == "Original"
     assert Log.get_car!(d.id).vin == d.vin
   end

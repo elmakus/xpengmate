@@ -50,6 +50,24 @@ defmodule TeslaMate.Import.SessionOwnerTest do
     assert :ok = Checkpoint.complete_run(run.id)
   end
 
+  test "recovery closes the claimed drive, not its unowned same-time twin; no ID never grants ownership" do
+    car = car()
+    run = run(car)
+    {:ok, native} = Log.start_drive(car, @date)
+    {:ok, owned} = SessionOwner.open(run.id, car.id, Drive, fn -> Log.start_drive(car, @date) end)
+
+    for drive <- [native, owned], {offset, meter} <- [{0, 100}, {120, 103}] do
+      {:ok, _} = Log.insert_position(drive, %{date: DateTime.add(@date, offset), odometer: meter})
+    end
+
+    assert :closed = SessionOwner.recover(run.id, car.id, owned, nil)
+    assert Repo.get!(Drive, owned.id).duration_min == 2
+    assert Repo.get!(Drive, native.id).end_date == nil
+    assert {:held, :not_owned} = SessionOwner.recover(run.id, car.id, native, {"file", 2, "fp"})
+    assert SessionOwner.ambiguous_legacy?(Repo.get!(Run, run.id))
+    assert Repo.get!(Drive, native.id).end_date == nil
+  end
+
   test "the wrong car and an inserted foreign row both roll back" do
     a = car()
     foreign = car()

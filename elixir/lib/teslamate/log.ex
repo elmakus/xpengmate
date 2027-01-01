@@ -69,6 +69,13 @@ defmodule TeslaMate.Log do
   def get_car_by([{_key, _val}] = opts), do: Repo.get_by(Car, opts)
 
   # Historical CSV identity must never rebind an existing native car.
+  def car_for_csv(%{vid: value} = attrs) when is_binary(value) do
+    case Ecto.Type.cast(:integer, value) do
+      {:ok, id} when is_integer(id) -> car_for_csv(%{attrs | vid: id})
+      _ -> {:error, :vehicle_data_incomplete}
+    end
+  end
+
   def car_for_csv(%{vin: vin, vid: vid, eid: eid} = attrs)
       when is_binary(vin) and byte_size(vin) > 0 and is_integer(vid) and is_integer(eid) do
     Repo.transaction(fn ->
@@ -81,7 +88,8 @@ defmodule TeslaMate.Log do
         )
 
       case matches do
-        [%Car{vin: ^vin, vid: ^vid, eid: ^eid} = car] ->
+        # CSV event ids are synthetic; never persist one over a native id.
+        [%Car{vin: ^vin, vid: ^vid} = car] ->
           car
 
         [] ->
@@ -573,7 +581,27 @@ defmodule TeslaMate.Log do
     |> Repo.update()
   end
 
-  def start_charging_process(%Car{id: id}, %{latitude: _, longitude: _} = attrs, opts \\ []) do
+  def start_charging_process(car, position, opts \\ [])
+
+  # A transition from driving to charging is a single observation. Reuse
+  # only the actual stored position on the same car. A discarded very short
+  # drive may already have released its endpoint; do not invent a fix.
+  def start_charging_process(%Car{id: id}, %Position{car_id: id, id: pos_id, date: date}, opts)
+      when is_integer(pos_id) do
+    case Repo.one(
+           from p in Position, where: p.id == ^pos_id and p.car_id == ^id, lock: "FOR SHARE"
+         ) do
+      %Position{} = pos ->
+        attrs = Map.take(pos, [:date, :latitude, :longitude, :gps_as_of])
+        start_charge(id, attrs, opts, pos.id)
+
+      nil ->
+        start_charge(id, %{date: date, latitude: nil, longitude: nil}, opts, nil)
+    end
+  end
+
+  def start_charging_process(%Car{id: id}, %{latitude: _, longitude: _} = attrs, opts)
+      when not is_struct(attrs) do
     if match?(%DateTime{}, Map.get(attrs, :gps_as_of)) do
       Repo.transaction(fn ->
         Repo.one!(from c in Car, where: c.id == ^id, select: c.id, lock: "FOR UPDATE")
@@ -954,6 +982,15 @@ defmodule TeslaMate.Log do
     update
     |> Update.changeset(%{end_date: end_date, version: version})
     |> Repo.update()
+  end
+
+  def get_latest_update_at(%Car{id: id}, %DateTime{} = date) do
+    from(u in Update,
+      where: u.car_id == ^id and u.start_date <= ^date,
+      order_by: [desc: u.start_date, desc: u.id],
+      limit: 1
+    )
+    |> Repo.one()
   end
 
   def get_latest_update(%Car{id: id}) do
