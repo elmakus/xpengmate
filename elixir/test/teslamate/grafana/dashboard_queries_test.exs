@@ -4,9 +4,8 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
   @dashboard_directory Path.expand("../../../../grafana/dashboards", __DIR__)
   @query_keys ~w(definition query rawSql)
 
-  # A latest-position lookup needs the partial-index predicate introduced in
-  # #5438. Match each positions block independently so a filter in another CTE
-  # cannot hide an unindexed lookup.
+  # Keep #5438's indexed car/date lookup and require the measured value, not
+  # an unrelated standardized range. Check blocks independently across CTEs.
   @latest_position_block ~r/from positions\b(?:(?!\bfrom\b).)*?order by date desc(?:(?!\bfrom\b).)*?limit 1\b/
 
   # The energy integration falls back to charger_power when phase detection
@@ -20,7 +19,7 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
   # starts with a wider type is safe.
   @uncast_smallint_product ~r/(?<!\* )(?:\w+\.)?charger_actual_current \* (?:\w+\.)?charger_voltage/
 
-  test "latest position queries use complete position rows" do
+  test "latest position queries select measured rows for one car" do
     queries = dashboard_directory_queries()
 
     assert queries != []
@@ -63,6 +62,26 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
     """
 
     assert unfiltered_latest_position_blocks(query) != []
+  end
+
+  test "unscoped latest reading and missing required measurement remain invalid" do
+    assert unfiltered_latest_position_blocks(
+             "SELECT battery_level FROM positions WHERE battery_level IS NOT NULL ORDER BY date DESC LIMIT 1"
+           ) != []
+
+    path = Path.join(@dashboard_directory, "overview.json")
+    panels = File.read!(path) |> Jason.decode!() |> Map.fetch!("panels")
+    required = %{4 => ["battery_level"], 25 => ["${preferred_range}_battery_range_km"],
+                 6 => ["odometer"], 16 => ["driver_temp_setting", "inside_temp"], 8 => ["outside_temp"]}
+
+    for {id, columns} <- required do
+      panel = Enum.find(panels, &(&1["id"] == id))
+      query = hd(panel["targets"])["rawSql"] |> normalize()
+      [block | _] = Regex.run(@latest_position_block, query)
+      assert block =~ ~r/\bcar_id\s*=/
+      for column <- columns, do: assert(block =~ "#{column} is not null")
+      refute block =~ "ideal_battery_range_km is not null"
+    end
   end
 
   test "detector ignores positions queries with a larger limit" do
@@ -182,6 +201,9 @@ defmodule TeslaMate.Grafana.DashboardQueriesTest do
     @latest_position_block
     |> Regex.scan(normalized)
     |> List.flatten()
-    |> Enum.reject(&String.contains?(&1, "ideal_battery_range_km is not null"))
+    |> Enum.reject(fn block ->
+      Regex.match?(~r/\bcar_id\s*=/, block) and
+        Regex.match?(~r/(?:\b(?:ideal_battery_range_km|battery_level|odometer|inside_temp|outside_temp)|\$\{preferred_range\}_battery_range_km) is not null/, block)
+    end)
   end
 end
