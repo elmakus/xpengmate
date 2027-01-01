@@ -37,6 +37,7 @@ import math
 
 import psycopg
 
+from export_parser import validate_destinations
 import export_enrich
 from evconduit import Evconduit
 
@@ -940,11 +941,14 @@ def run(args: argparse.Namespace) -> int:
 
     store = Store(dsn, vin, float(args.usable_kwh))
     try:
+        if export_zip:
+            export_zip = export_enrich.resolve_zip(export_zip)
+            validate_destinations(store.conn, [export_zip], vin)
         if args.enrich_only:
             if not export_zip:
                 raise ValueError("--enrich-only requires a ZIP file")
             store.prepare()
-            export_enrich.enrich(store, export_enrich.resolve_zip(export_zip))
+            export_enrich.enrich(store, export_zip)
             return 0
         api = Evconduit(supabase_url, service_key)
         trips = validated_rows(api.trips(vin), vin, "trips")
@@ -954,7 +958,7 @@ def run(args: argparse.Namespace) -> int:
         apply_snapshot(store, "supabase", trips, sessions, positions, tyres,
                        derive_states(trips, sessions, positions))
         if export_zip:
-            export_enrich.enrich(store, export_enrich.resolve_zip(export_zip))
+            export_enrich.enrich(store, export_zip)
         _LOGGER.info("History import complete")
     finally:
         store.close()
