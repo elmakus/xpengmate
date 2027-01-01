@@ -110,6 +110,7 @@ defmodule Util do
 end
 
 config :teslamate,
+  external_geocoding: System.get_env("ENABLE_EXTERNAL_GEOCODING") == "true",
   default_geofence: System.get_env("DEFAULT_GEOFENCE")
 
 case System.get_env("DATABASE_SOCKET_DIR") do
