@@ -26,11 +26,11 @@ let
   # we strip one optional surrounding pair afterwards. The inner value is left
   # untouched and may still contain anything.
   loadFromEnvFile = key: ''
-    if [ ! -f ${environmentFilePath} ]; then
-      echo "Environment file ${environmentFilePath} not found!" >&2
+    if [ ! -f ${lib.escapeShellArg environmentFilePath} ]; then
+      echo "Environment file " ${lib.escapeShellArg environmentFilePath} "not found!" >&2
       exit 1
     fi
-    ${key}="$(sed -n 's/^${key}=//p' ${environmentFilePath} | tail -n1)"
+    ${key}="$(sed -n 's/^${key}=//p' ${lib.escapeShellArg environmentFilePath} | tail -n1)"
     ${key}="''${${key}#\"}"
     ${key}="''${${key}%\"}"
     export ${key}

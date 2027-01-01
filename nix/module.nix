@@ -405,8 +405,8 @@ in
             "SET log_min_duration_statement = -1;" \
             "SET log_min_error_statement = 'panic';" \
             '\getenv password DATABASE_PASS' \
-            "ALTER USER \"${cfg.postgres.user}\" WITH ENCRYPTED PASSWORD :'password'" \
-            | psql -v ON_ERROR_STOP=1 -d postgres
+            "ALTER USER :\"role\" WITH ENCRYPTED PASSWORD :'password'" \
+            | psql -v ON_ERROR_STOP=1 -v role=${lib.escapeShellArg cfg.postgres.user} -d postgres
         '';
       };
     })

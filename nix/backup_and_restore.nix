@@ -35,7 +35,7 @@ let
     # Refuse the configured database. Require a separate database that the
     # operator has created offline, with every writer stopped. This also
     # excludes connection-string syntax from the target argument.
-    if ! [[ "$target" =~ ^[a-zA-Z0-9_]+$ ]] || [ "$target" = ${lib.escapeShellArg databaseName} ]; then
+    if ! [[ "$target" =~ ^[a-zA-Z0-9_]{1,63}$ ]] || [ "$target" = ${lib.escapeShellArg databaseName} ]; then
       echo "Restore target must be a separate, simple database name." >&2
       exit 1
     fi
