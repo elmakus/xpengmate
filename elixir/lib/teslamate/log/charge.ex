@@ -57,7 +57,6 @@ defmodule TeslaMate.Log.Charge do
     |> validate_required([
       :date,
       :charging_process_id,
-      :charge_energy_added,
       :charger_power
     ])
     |> validate_number(:charger_phases, greater_than: 0)

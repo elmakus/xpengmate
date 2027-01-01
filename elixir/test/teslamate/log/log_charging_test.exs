@@ -143,6 +143,27 @@ defmodule TeslaMate.LogChargingTest do
       assert charge.ideal_battery_range_km == Decimal.new("250.00")
     end
 
+    test "unknown cumulative energy preserves power and SoC without inventing a full total" do
+      car = car_fixture()
+      for {values, expected} <- [
+            {[nil, nil, nil], nil}, {[nil, 2, 4], nil},
+            {[0, 2, nil], nil}, {[0, nil, 4], 4}, {[0, 0, 0], 0}
+          ] do
+        {:ok, session} = Log.start_charging_process(car, @valid_pos_attrs, lookup_address: false)
+        for {kwh, i} <- Enum.with_index(values) do
+          assert {:ok, sample} = Log.insert_charge(session, %{
+            date: DateTime.add(~U[2026-01-01 10:00:00Z], i * 60),
+            charger_power: 11, battery_level: 20 + i, charge_energy_added: kwh
+          })
+          assert sample.charger_power == 11 and sample.battery_level == 20 + i
+        end
+        assert {:ok, actual} = Log.complete_charging_process(session)
+        if is_nil(expected), do: assert(is_nil(actual.charge_energy_added)),
+          else: assert(Decimal.equal?(actual.charge_energy_added, expected))
+        assert actual.start_battery_level == 20 and actual.end_battery_level == 22
+      end
+    end
+
     test "records energy without a standardized range" do
       {:ok, session} =
         Log.start_charging_process(car_fixture(), @valid_pos_attrs, lookup_address: false)
@@ -182,7 +203,6 @@ defmodule TeslaMate.LogChargingTest do
 
       assert errors_on(changeset) == %{
                charger_phases: ["must be greater than 0"],
-               charge_energy_added: ["can't be blank"],
                charger_power: ["can't be blank"],
                date: ["can't be blank"]
              }
