@@ -44,3 +44,26 @@ class HistoricalWeatherTest(unittest.TestCase):
                 db.execute("insert into positions values(%s,1,to_timestamp(%s) at time zone 'UTC',%s)",(i,t+epoch,23 if i==4 else None))
             self.assertEqual(fill_positions(db,1,{epoch:4,epoch+6000:5,epoch+9600:7}),2)
             self.assertEqual([r[0] for r in db.execute("select outside_temp from positions order by id")],[4,4,None,None,23])
+
+class DurableStatusTest(unittest.IsolatedAsyncioTestCase):
+    async def test_corrupt_required_result_is_not_healthy_and_not_never_run(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import AsyncMock, patch
+        from server import HistoryService
+        with TemporaryDirectory() as tmp:
+            missing = str(Path(tmp,"missing.json"))
+            current = Path(tmp,"stage.json")
+            svc=HistoryService();svc._config={"mode":"api","api_url":"http://test.invalid","api_key":"synthetic","vin":"TEST"}
+            svc._session=object()
+            with patch("server.LAST_RUN_PATH",str(current)), patch("server.EXPORT_LAST_RUN",missing), patch("server.database_freshness",return_value={"tables":{}}), patch("server.source_freshness",new=AsyncMock(return_value={"complete":True})):
+                never=json.loads((await svc.handle_status(None)).text)
+                self.assertEqual(never["last_run"].get("state"),"never_run")
+                for content in ("{","[]","{}"):
+                    current.write_text(content)
+                    result=json.loads((await svc.handle_status(None)).text)
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(result["last_run"]["state"],"unreadable")
+                current.write_text('{"ok":true}')
+                self.assertTrue(json.loads((await svc.handle_status(None)).text)["ok"])
