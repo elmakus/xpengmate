@@ -72,6 +72,41 @@ class MatchTest(unittest.TestCase):
         self.assertFalse(self.i.conn.execute("SELECT 1 FROM xpengmate_import WHERE kind='export-drive' AND target_id=%s",(id,)).fetchone())
         self.assertTrue(self.i.conn.execute("SELECT 1 FROM xpengmate_import WHERE kind='export-drive-summary' AND target_id=%s",(id,)).fetchone())
 
+    def test_interior_live_contradiction_and_impossible_outer_jump_hold(self):
+        id=self.live()
+        self.i.conn.execute("INSERT INTO positions(car_id,drive_id,date,odometer) VALUES (%s,%s,%s,999)",
+                            (self.car,id,clock(T+400)))
+        self.i.conn.commit()
+        before=self.read();self.runfile();self.assertEqual(self.read(),before)
+        self.i.conn.execute("DELETE FROM positions WHERE drive_id=%s AND date=%s",(id,clock(T+400)))
+        self.i.conn.commit()
+        with ZipFile(self.file) as src:
+            parts={name:src.read(name) for name in src.namelist()}
+        op="driving_operation_di.csv"
+        parts[op]=parts[op].replace(f"{T+1000},{self.vin},50,114.000".encode(),
+                                    f"{T+1000},{self.vin},50,214.000".encode())
+        with ZipFile(self.file,"w") as dst:
+            for name,data in parts.items():dst.writestr(name,data)
+        before=self.read();self.runfile();self.assertEqual(self.read(),before)
+
+    def test_derived_or_unverifiable_legacy_odometer_is_not_independent(self):
+        id=self.live()
+        pos=self.i.conn.execute("SELECT id FROM positions WHERE drive_id=%s ORDER BY date LIMIT 1",(id,)).fetchone()[0]
+        self.i.conn.execute("INSERT INTO xpengmate_import(kind,source_key,target_id) VALUES ('export-derived-odometer',%s,%s)",
+                            (f"{self.vin}:{pos}",pos))
+        self.i.conn.commit();before=self.read();self.runfile();self.assertEqual(self.read(),before)
+        self.i.conn.execute("DELETE FROM xpengmate_import WHERE kind='export-derived-odometer' AND target_id=%s",(pos,))
+        self.i.conn.execute("INSERT INTO xpengmate_export_imports(filename,sha256,vin,timer_start,timer_end) VALUES (%s,%s,%s,%s,%s)",
+                            (self.vin+".zip",self.vin,self.vin,T+50,T+200))
+        self.i.conn.commit();self.runfile();self.assertEqual(self.read(),before)
+
+    def test_equal_window_distance_contradiction_is_held(self):
+        id=self.live()
+        self.i.conn.execute("UPDATE drives SET start_date=%s,end_date=%s,start_km=100,end_km=114,distance=55 WHERE id=%s",
+                            (clock(T),clock(T+1000),id))
+        self.i.conn.commit();before=self.read();self.runfile();self.assertEqual(self.read(),before)
+        self.assertEqual(self.i.held_overlaps,{"equal_window_conflicting_odometer":1})
+
     def test_gap_conflicting_odometer_or_competing_live_trip_never_merges(self):
         id=self.live();before=self.read();archive(self.file,self.vin,gap=True)
         self.runfile();self.assertEqual(self.read(),before)
@@ -104,6 +139,14 @@ class MatchTest(unittest.TestCase):
         self.i.conn.commit()
         before=self.i.conn.execute("SELECT * FROM charges WHERE charging_process_id=%s ORDER BY id",(c,)).fetchall()
         validate_destinations(self.i.conn,[self.file],self.vin)
+        conflict=self.i.conn.execute("""INSERT INTO charges(date,charging_process_id,charge_energy_added,charger_power,
+             ideal_battery_range_km,battery_level) VALUES (%s,%s,1,11,100,88) RETURNING id""",(clock(T+400),c)).fetchone()[0]
+        self.i.conn.commit()
+        with parse_for_import([self.file]) as (m,points):
+            self.i.import_charges(m.charges,points)
+        self.assertEqual(self.i.conn.execute("SELECT start_date,end_date,cost FROM charging_processes WHERE id=%s",(c,)).fetchone(),
+                         (clock(T+100),clock(T+900),0))
+        self.i.conn.execute("DELETE FROM charges WHERE id=%s",(conflict,));self.i.conn.commit()
         with parse_for_import([self.file]) as (m,points):
             self.i.import_charges(m.charges,points)
             self.i.import_charges(m.charges,points)
