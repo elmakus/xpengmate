@@ -115,13 +115,17 @@ class XpengDataApi:
         since: str | None = None,
         until: str | None = None,
         updated_since: str | None = None,
+        link_ttl_seconds: int | None = None,
     ) -> Iterator[dict[str, Any]]:
         cursor: str | None = None
         seen = set()
+        previous_page_keys = set()
         received = 0
         total = None
         while True:
             params: dict[str, Any] = {"cursor": cursor}
+            if link_ttl_seconds is not None:
+                params["link_ttl_seconds"] = link_ttl_seconds
             if limit:
                 params["limit"] = limit
             if vin:
@@ -140,11 +144,22 @@ class XpengDataApi:
                     or not isinstance(pagination, dict) or type(pagination.get("has_more")) is not bool):
                 raise ApiError(f"{resource}: incomplete page")
             expected = pagination.get("total")
+            if total is not None and expected is None:
+                raise ApiError(f"{resource}: pagination stopped reporting total")
             if expected is not None:
                 if type(expected) is not int or expected < 0 or total not in (None, expected):
                     raise ApiError(f"{resource}: inconsistent page count")
                 total = expected
+            keys = {(str(row.get("vin","")), str(row.get("id") if row.get("id") is not None else
+                        row.get("recorded_at") or row.get("started_at") or json.dumps(row,sort_keys=True))) for row in data}
+            if keys & previous_page_keys:
+                raise ApiError(f"{resource}: overlapping page identities")
+            previous_page_keys.update(keys)
             received += len(data)
+            if total is not None and (received > total or pagination["has_more"] and received >= total):
+                raise ApiError(f"{resource}: invalid pagination total")
+            if not pagination["has_more"] and pagination.get("next_cursor") not in (None, ""):
+                raise ApiError(f"{resource}: terminal page has continuation")
             yield from data
             if not pagination["has_more"]:
                 if total is not None and total != received:

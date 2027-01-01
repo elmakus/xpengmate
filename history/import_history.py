@@ -33,6 +33,7 @@ from typing import Any, Iterable, Sequence
 
 import hashlib
 import json
+import math
 
 import psycopg
 
@@ -101,6 +102,10 @@ def validated_rows(rows, vin, resource):
         ident = row.get("id")
         if ident is not None and by_id.setdefault(str(ident), key) != key:
             raise ValueError(f"{resource}: conflicting source ID")
+        if resource == "sessions":
+            for channel in ("energy_input_kwh","energy_dc_kwh"):
+                if row.get(channel) is not None and (not math.isfinite(float(row[channel])) or float(row[channel]) < 0):
+                    raise ValueError(f"sessions: invalid cumulative {channel}")
         if resource == "positions":
             lat, lon = as_float(row.get("latitude")), as_float(row.get("longitude"))
             if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
@@ -631,7 +636,7 @@ class Store:
         inserted = 0
         with self.conn.cursor() as cur:
             cur.execute(
-                "SELECT start_date, COALESCE(end_date, start_date) FROM states WHERE car_id = %s",
+                "SELECT start_date, end_date FROM states WHERE car_id = %s",
                 (self.car_id,),
             )
             existing = [(row[0], row[1]) for row in cur.fetchall()]
@@ -640,7 +645,9 @@ class Store:
                     continue
                 # Spans share their boundary (online ends exactly where asleep
                 # starts), so only a strict overlap is an overlap.
-                if any(start < other_end and end > other_start for other_start, other_end in existing):
+                if any(end > a and b is None for a,b in existing):
+                    raise ValueError("spans: overlapping open state")
+                if any(start < other_end and end > other_start for other_start, other_end in existing if other_end is not None):
                     continue
                 key = f"{self.vin}:{start.isoformat()}"
                 cur.execute(
