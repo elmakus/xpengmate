@@ -175,6 +175,8 @@ async def source_freshness(session: "aiohttp.ClientSession", config: dict[str, A
         else:
             return {"mode": mode, "complete": False, "error": "source unconfigured"}
         cursors = set()
+        expected_total = None
+        trip_keys = set()
         while True:
             async with session.get(url, headers=headers, params=params, timeout=20) as response:
                 if response.status != 200:
@@ -187,6 +189,11 @@ async def source_freshness(session: "aiohttp.ClientSession", config: dict[str, A
                 value = datetime.fromisoformat(row["started_at"].replace("Z","+00:00"))
                 if value.tzinfo is None:
                     raise ValueError("source timestamp has no timezone")
+                if mode == "api":
+                    key = ("id",row["id"]) if row.get("id") is not None else ("start",value)
+                    if key in trip_keys:
+                        raise ValueError("repeated trip")
+                    trip_keys.add(key)
                 if newest is None or value > newest:
                     newest = value
             count += len(rows)
@@ -194,8 +201,17 @@ async def source_freshness(session: "aiohttp.ClientSession", config: dict[str, A
             pagination = body["pagination"]
             more = pagination["has_more"]
             if type(more) is not bool: raise ValueError("invalid cursor state")
+            total = pagination.get("total")
+            if expected_total is not None and total != expected_total:
+                raise ValueError("pagination total changed")
+            if total is not None:
+                if type(total) is not int or count > total or more and count >= total:
+                    raise ValueError("invalid pagination total")
+                expected_total = total
             if not more:
-                if pagination.get("total",count) != count:
+                if pagination.get("next_cursor") not in (None,""):
+                    raise ValueError("unexpected continuation")
+                if expected_total is not None and expected_total != count:
                     raise ValueError("incomplete count")
                 break
             cursor = pagination.get("next_cursor")

@@ -27,6 +27,26 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(failed["complete"])
             self.assertIsNone(failed.get("newest_event"))
 
+    async def test_inconsistent_counts_or_repeated_trip_do_not_look_current(self):
+        config={"mode":"api","api_url":"http://test.invalid","api_key":"unused"}
+        def page(day, more, total=None, cursor=None, trip_id=None):
+            pagination={"has_more":more,"next_cursor":cursor}
+            if total is not None:
+                pagination["total"]=total
+            return Response({"data":[{"id":trip_id,"started_at":f"2026-01-{day:02}T00:00:00Z"}],"pagination":pagination})
+        for first,last in [
+            (page(1,True,3,"next"),page(2,False,2)),
+            (page(1,True,2,"next"),page(2,False)),
+            (page(1,True,True,"next"),page(2,False,2)),
+            (page(1,True,2,"next",101),page(2,False,2,None,101)),
+            (page(1,True,2,"next"),page(1,False,2)),
+            (page(1,True,2,"next"),page(2,False,2,"unexpected")),
+        ]:
+            with self.subTest(first=first.payload,last=last.payload):
+                result=await source_freshness(Pages(first,last),config,"TEST")
+                self.assertFalse(result["complete"])
+                self.assertNotIn("newest_event",result)
+
 import os
 import datetime as dt
 import psycopg
