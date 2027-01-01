@@ -80,6 +80,21 @@ def read_json(path: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def stage_result(path: str) -> dict[str, Any]:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            result = json.load(handle)
+    except FileNotFoundError:
+        return {"state": "never_run"}
+    except (OSError, ValueError):
+        result = None
+    if isinstance(result, dict) and "ok" in result and result["ok"] is None and result.get("started_at"):
+        return {**result, "state": "incomplete"}
+    if not isinstance(result, dict) or not result or type(result.get("ok")) is not bool:
+        return {"state": "unreadable", "ok": False}
+    return result
+
+
 def write_json(path: str, payload: dict[str, Any]) -> None:
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
@@ -247,7 +262,7 @@ class HistoryService:
 
     async def handle_status(self, request: "web.Request") -> "web.Response":
         vin = str(self._config.get("vin") or "")
-        last_run = read_json(LAST_RUN_PATH)
+        last_run = stage_result(LAST_RUN_PATH)
         payload: dict[str, Any] = {
             "ok": True,
             "configured": self.configured,
@@ -265,10 +280,10 @@ class HistoryService:
                 "database_vs_now": _lag_days(newest_db),
                 "source_vs_now": _lag_days((payload.get("source") or {}).get("newest_event")),
             }
-        stages = [last_run, read_json(EXPORT_LAST_RUN)]
+        stages = [last_run, stage_result(EXPORT_LAST_RUN)]
         payload["ok"] = bool(self.configured and not payload["database"].get("error")
                              and (payload.get("source") or {}).get("complete")
-                             and all(stage.get("ok") is not False for stage in stages))
+                             and all(stage.get("state") == "never_run" or stage.get("ok") is True for stage in stages))
         payload["optional_weather"] = last_run.get("optional_weather", "not_checked")
         if last_run.get("started_at"):
             payload["last_run"]["started_at"] = last_run["started_at"]
@@ -337,7 +352,7 @@ class HistoryService:
         payload: dict[str, Any] = {
             "ok": True,
             "running": self._export_task is not None and not self._export_task.done(),
-            "last_run": read_json(EXPORT_LAST_RUN),
+            "last_run": stage_result(EXPORT_LAST_RUN),
             "imports": imports,
         }
         if error:
