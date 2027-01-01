@@ -26,6 +26,11 @@ def ownership(conn,car,drive,ident):
             return None
         # Links and associated samples are evidence, not permission to replace them.
         children=conn.execute("SELECT to_jsonb(p) FROM positions p WHERE drive_id=%s ORDER BY id FOR UPDATE",(ident,)).fetchall()
+        # The nullable origin flag is absent from pre-port receipts. Only its
+        # unknown value is equivalent to absence; keep every other field.
+        for (position,) in children:
+            if position.get("streamed") is None:
+                position.pop("streamed", None)
     else:
         if any(record[0].get(k) is not None for k in ("cost","address_id","geofence_id")):
             return None
