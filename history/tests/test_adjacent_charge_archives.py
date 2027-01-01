@@ -13,12 +13,23 @@ from test_delivery_receipts import guard
 
 @unittest.skipUnless(os.getenv("XPENGMATE_TEST_DSN"), "guarded synthetic PostgreSQL required")
 class ChargeSeamTests(unittest.TestCase):
-    def scenario(self, *, stop=False, moved=False, gap=1, reverse=False, incremental=False, manual=False):
+    def scenario(self, *, stop=False, moved=False, gap=1, reverse=False, incremental=False, manual=False, linked=False):
         dsn = os.environ["XPENGMATE_TEST_DSN"]
         vin = "SYNTH-" + uuid4().hex[:9].upper()
         with psycopg.connect(dsn) as c:
             guard(c)
         start = 1700000000
+        if linked:
+            from import_history import Store
+            st=Store(dsn,vin,80)
+            try:
+                car=st.prepare()
+                pos=st.conn.execute("""INSERT INTO positions(car_id,date,gps_as_of,latitude,longitude)
+                    VALUES(%s,to_timestamp(%s) AT TIME ZONE 'UTC',to_timestamp(%s) AT TIME ZONE 'UTC',0,0)
+                    RETURNING id""",(car,start+5,start+5)).fetchone()[0]
+                st.conn.commit()
+            finally:
+                st.close()
         with tempfile.TemporaryDirectory() as tmp:
             parts = []
             for i in range(2):
@@ -47,6 +58,11 @@ class ChargeSeamTests(unittest.TestCase):
                 first = import_exports(dsn, vin, 80, parts[:1])
                 self.assertTrue(first["ok"], first)
                 pk=rows()[0][0]
+                if linked:
+                    with psycopg.connect(dsn) as c:
+                        self.assertEqual(c.execute("SELECT position_id FROM charging_processes WHERE id=%s",(pk,)).fetchone(),(pos,))
+                        proof=c.execute("SELECT verification FROM xpengmate_export_imports WHERE vin=%s",(vin,)).fetchone()[0]
+                        self.assertIn("charge:"+str(pk),proof["targets"])
                 if manual:
                     with psycopg.connect(dsn) as c:
                         c.execute("UPDATE charging_processes SET cost=0 WHERE id=%s",(pk,))
@@ -68,6 +84,9 @@ class ChargeSeamTests(unittest.TestCase):
             else:
                 self.assertEqual([r[1:3] for r in found],[(start,start+181)])
                 if incremental:self.assertEqual(found[0][0],pk)
+                if linked:
+                    with psycopg.connect(dsn) as c:
+                        self.assertEqual(c.execute("SELECT position_id FROM charging_processes WHERE id=%s",(pk,)).fetchone(),(pos,))
 
     def test_joint_and_incremental_both_directions(self):
         for inc in (False, True):
@@ -80,3 +99,7 @@ class ChargeSeamTests(unittest.TestCase):
 
     def test_manual_link_or_cost_never_collapsed(self):
         self.scenario(manual=True)
+
+
+    def test_own_position_link_is_fingerprinted_and_survives_extension(self):
+        self.scenario(incremental=True,linked=True)

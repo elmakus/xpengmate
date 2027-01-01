@@ -376,7 +376,10 @@ class Importer:
             if replace_id is None:
                 cur.execute(f"INSERT INTO charging_processes ({','.join(columns)}) VALUES ({','.join(['%s']*len(columns))}) RETURNING id", values)
             else:
-                cur.execute(f"UPDATE charging_processes SET {','.join(k+'=%s' for k in columns)} WHERE id=%s AND car_id=%s RETURNING id",(*values,replace_id,self.store.car_id))
+                fields = {k:v for k,v in zip(columns,values) if k not in
+                          {"cost","address_id","geofence_id","position_id","car_id","outside_temp_avg"}}
+                cur.execute(f"UPDATE charging_processes SET {','.join(k+'=%s' for k in fields)} WHERE id=%s AND car_id=%s RETURNING id",
+                            (*fields.values(),replace_id,self.store.car_id))
             charge_id = int(cur.fetchone()[0])
             cur.execute("""
                 INSERT INTO xpengmate_export_charge_coverage
@@ -707,6 +710,8 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                                 rid=found[0][0]
                                 fingerprint=ownership(locked,imp.store.car_id,drive,rid)
                                 key=("drive:" if drive else "charge:")+str(rid)
+                                if key in imp.owned and not fingerprint:
+                                    raise GroupHeld("unverified_archive_ownership")
                                 if fingerprint and (key in imp.owned or key in imp.prior):
                                     targets[key]={"row":fingerprint,"event":digest(asdict(e)),"coverage":group_coverage}
                         for key in imp.prior.keys() | imp.owned:
