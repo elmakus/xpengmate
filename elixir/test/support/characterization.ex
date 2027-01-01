@@ -1540,7 +1540,7 @@ defmodule TeslaMate.Characterization do
   @doc false
   def assert_startup_car_topics!(messages, car_id) do
     expected =
-      for topic <- ~w(healthy latitude longitude location),
+      for topic <- ~w(healthy latitude longitude location geofence),
           do: {"teslamate/cars/#{car_id}/#{topic}", "", [retain: true, qos: 1]}
 
     assert messages == expected, "unexpected retained MQTT startup cleanup: #{inspect(messages)}"
