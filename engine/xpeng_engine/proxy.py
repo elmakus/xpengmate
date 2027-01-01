@@ -52,14 +52,15 @@ def checked_fix(drive):
     return lat,lon,fixed
 
 
-def stream_without_location(value,columns):
-    if not {"est_lat", "est_lng"}.intersection(columns):
+def stream_without_unproved_fields(value,columns):
+    unavailable = {"est_lat", "est_lng", "range", "rated_range", "ideal_range"}
+    if not unavailable.intersection(columns):
         return value
     parts=value.split(",")
     if len(parts)!=len(columns)+1:
         return None
     for i,column in enumerate(columns,1):
-        if column in ("est_lat","est_lng"):
+        if column in unavailable:
             parts[i]=""
     return ",".join(parts)
 
@@ -449,7 +450,14 @@ class ProviderProxy:
                          native_longitude=lon, gps_as_of=fixed)
             changed=True
         charge = vehicle.get("charge_state")
-        if isinstance(charge, dict) and normalise_charge_state(charge):
+        if isinstance(charge, dict):
+            normalise_charge_state(charge)
+            # The XPeng relay exposes the same prediction under several Tesla aliases.
+            for field in ("battery_range", "ideal_battery_range", "charge_miles_added_ideal", "charge_miles_added_rated"):
+                charge[field] = None
+            estimate = charge.get("est_battery_range")
+            if type(estimate) not in (float, int) or not math.isfinite(estimate) or estimate < 0:
+                charge["est_battery_range"] = None
             changed = True
         if value is not None:
             climate = vehicle.get("climate_state")
@@ -555,7 +563,7 @@ class ProviderProxy:
                         continue
                     if not last_by_tag.get(tag, 0) < stamp <= int(time.time() * 1000):
                         continue
-                    value=stream_without_location(payload["value"],cols)
+                    value=stream_without_unproved_fields(payload["value"],cols)
                     if value is None:
                         continue
                     last_by_tag[tag] = stamp

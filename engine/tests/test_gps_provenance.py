@@ -1,6 +1,6 @@
 import unittest
 from xpeng_engine.teslamate_mapping import Telemetry, build_drive_state, stream_value, STREAM_COLUMNS
-from xpeng_engine.proxy import checked_fix, stream_without_location
+from xpeng_engine.proxy import checked_fix, stream_without_unproved_fields
 
 class SourceClockTests(unittest.TestCase):
     def test_newer_transport_cannot_refresh_a_fix(self):
@@ -20,7 +20,7 @@ class SourceClockTests(unittest.TestCase):
         parsed=dict(zip(("time",*STREAM_COLUMNS),stream_value(t).split(",")))
         self.assertEqual((parsed["est_lat"],parsed["est_lng"]),("",""))
         self.assertNotEqual(parsed["speed"],"")
-        self.assertEqual(stream_without_location("100,40,12,33,3",["speed","est_lat","est_lng","power"]),"100,40,,,3")
+        self.assertEqual(stream_without_unproved_fields("100,40,12,33,3",["speed","est_lat","est_lng","power"]),"100,40,,,3")
 
 class OptionalFieldTests(unittest.IsolatedAsyncioTestCase):
     async def test_optional_bad_charger_reading_does_not_restore_an_unconfirmed_fix(self):

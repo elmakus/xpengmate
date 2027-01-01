@@ -74,6 +74,30 @@ defmodule TeslaMate.LogDriveTest do
       assert is_nil(closed.end_ideal_range_km)
     end
 
+    test "a single standardized range in the middle is not either boundary" do
+      car = car_fixture()
+      {:ok, drive} = Log.start_drive(car)
+      t = ~U[2026-01-01 10:00:00.000000Z]
+
+      for {second, meter, standard} <- [{0, 11, nil}, {30, 12, 233}, {60, 13, nil}] do
+        {:ok, _} =
+          Log.insert_position(drive, %{
+            date: DateTime.add(t, second),
+            odometer: meter,
+            ideal_battery_range_km: standard,
+            est_battery_range_km: 210,
+            battery_level: 60
+          })
+      end
+
+      assert {:ok, closed} = Log.close_drive(drive, lookup_address: false)
+
+      assert closed.distance == 2 and is_nil(closed.start_ideal_range_km) and
+               is_nil(closed.end_ideal_range_km)
+
+      assert Log.get_latest_position(car).date == DateTime.add(t, 60)
+    end
+
     test "aggregates drive data" do
       car = car_fixture()
 

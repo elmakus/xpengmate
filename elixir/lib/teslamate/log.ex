@@ -269,10 +269,15 @@ defmodule TeslaMate.Log do
     |> Repo.one()
   end
 
-  # Filter ideal_battery_range_km so restore uses partial index, not seq scan.
+  # A current estimate-only or SOC measurement is useful without a standardized range.
   def get_latest_position(%Car{id: id}) do
     Position
-    |> where([p], p.car_id == ^id and not is_nil(p.ideal_battery_range_km))
+    |> where(
+      [p],
+      p.car_id == ^id and
+        (not is_nil(p.ideal_battery_range_km) or not is_nil(p.est_battery_range_km) or
+           not is_nil(p.rated_battery_range_km) or not is_nil(p.battery_level))
+    )
     |> order_by(desc: :date)
     |> limit(1)
     |> Repo.one()
@@ -308,7 +313,8 @@ defmodule TeslaMate.Log do
                 from(p in Position,
                   where:
                     p.drive_id == parent_as(:d).id and p.id > ^min_id and
-                      not is_nil(p.odometer) and is_nil(p.ideal_battery_range_km)
+                      not is_nil(p.odometer) and is_nil(p.ideal_battery_range_km) and
+                      is_nil(p.est_battery_range_km) and is_nil(p.rated_battery_range_km)
                 )
               ),
           select: d.id
@@ -406,14 +412,11 @@ defmodule TeslaMate.Log do
         },
         windows: [
           w: [
-            order_by: p.date,
-            frame: fragment("RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING")
+            order_by: [asc: p.date, asc: p.id],
+            frame: fragment("ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING")
           ]
         ],
-        where:
-          p.drive_id == ^id and
-            (not is_nil(p.ideal_battery_range_km) or not is_nil(p.rated_battery_range_km)) and
-            not is_nil(p.odometer),
+        where: p.drive_id == ^id,
         limit: 1
 
     # If the sum of elevation gains exceeds the max value of a smallint (32767), set it to 0.

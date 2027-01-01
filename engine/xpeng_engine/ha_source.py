@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
@@ -96,8 +97,9 @@ def _number(values: dict[str, str], key: str) -> float | None:
     if raw is None:
         return None
     try:
-        return float(str(raw).split()[0])
-    except (TypeError, ValueError):
+        value = float(str(raw).split()[0])
+        return value if math.isfinite(value) else None
+    except (TypeError, ValueError, IndexError, OverflowError):
         return None
 
 
@@ -135,6 +137,13 @@ def build_raw(values: dict[str, str]) -> tuple[dict[str, Any], datetime | None, 
     """
     soc = _number(values, "battery")
     range_km = _number(values, "range")
+    # Without HA unit metadata the native source contract is kilometres.
+    unit = (values.get("range_unit") or "km").lower().strip()
+    if range_km is not None:
+        if range_km < 0 or unit not in ("km", "mi"):
+            range_km = None
+        elif unit == "mi":
+            range_km *= 1.609344
     odometer = _number(values, "odometer")
     speed = _number(values, "speed")
     latitude = _number(values, "latitude")
@@ -265,6 +274,12 @@ class HaSource:
         return True
 
     def apply_attributes(self, entity_id: str, attributes: dict[str, Any]) -> bool:
+        if self._suffix(entity_id) == "range":
+            unit = str(attributes.get("unit_of_measurement") or "")
+            if self.values.get("range_unit") == unit:
+                return False
+            self.values["range_unit"] = unit
+            return True
         if self._suffix(entity_id) != "location":
             return False
         latitude = attributes.get("latitude")
