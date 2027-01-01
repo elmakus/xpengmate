@@ -10,7 +10,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of the charging_sync_test scenario 'handles invalid charge data' (streaming enabled): charge samples without a battery range are rejected ('Invalid charge data'); only the sample with a range is persisted. Complete/Unplugged frames and an asleep tail are added so the replay ends repeat-neutral.",
+  "description": "The first two charging samples carry energy and SoC without a standardized battery range. All four real samples must be retained with their own timestamps; unknown ranges remain null.",
   "events": [
     {
       "vehicle": {
