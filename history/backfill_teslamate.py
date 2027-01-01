@@ -46,7 +46,6 @@ _LOGGER = logging.getLogger("xpengmate.backfill")
 
 NOMINATIM = "https://nominatim.openstreetmap.org"
 USER_AGENT = "XpengMate/4.4 (self-hosted XPENGMate history import)"
-DC_POWER_THRESHOLD_KW = 20.0
 MATCH_TOLERANCE_SECONDS = 5
 
 
@@ -212,8 +211,8 @@ class Backfill:
                         end_rated_range_km   = COALESCE(end_rated_range_km, %s),
                         start_battery_level  = COALESCE(start_battery_level, %s),
                         end_battery_level    = COALESCE(end_battery_level, %s),
-                        charge_energy_added  = COALESCE(charge_energy_added, NULLIF(%s, 0)),
-                        charge_energy_used   = COALESCE(charge_energy_used, NULLIF(%s, 0))
+                        charge_energy_added  = COALESCE(charge_energy_added, %s),
+                        charge_energy_used   = COALESCE(charge_energy_used, %s)
                     WHERE id = %s
                     """,
                     (
@@ -223,7 +222,7 @@ class Backfill:
                         charge.range_end,
                         charge.soc_start,
                         charge.soc_end,
-                        charge.energy_dc_kwh or charge.energy_input_kwh,
+                        charge.energy_dc_kwh,
                         charge.energy_input_kwh,
                         charge_id,
                     ),
@@ -458,128 +457,6 @@ class Backfill:
             )
             self._count("charge_samples_range", cur.rowcount)
         self.conn.commit()
-
-    def classify_charge_type(self, merged: MergedExport | None = None) -> None:
-        peaks: dict[int, float] = {}
-        if merged is not None:
-            with self.conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT id, extract(epoch FROM start_date)::bigint,
-                           COALESCE(extract(epoch FROM end_date)::bigint, extract(epoch FROM start_date)::bigint)
-                    FROM charging_processes WHERE car_id = %s
-                    """,
-                    (self.car_id,),
-                )
-                charge_windows = [(int(row_id), int(start), int(end)) for row_id, start, end in cur.fetchall()]
-            for charge in merged.charges:
-                charge_id = self._match_window(charge_windows, charge.start, charge.end)
-                if charge_id is not None:
-                    peaks[charge_id] = max(peaks.get(charge_id, 0.0), charge.peak_power_kw)
-
-        with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT cp.id,
-                       COALESCE(max(c.charger_power), 0),
-                       count(c.id),
-                       extract(epoch FROM cp.start_date)::bigint,
-                       extract(epoch FROM cp.end_date)::bigint,
-                       cp.start_battery_level,
-                       cp.end_battery_level,
-                       cp.charge_energy_added,
-                       cp.duration_min,
-                       cp.start_rated_range_km,
-                       cp.end_rated_range_km
-                FROM charging_processes cp
-                LEFT JOIN charges c ON c.charging_process_id = cp.id
-                WHERE cp.car_id = %s
-                GROUP BY cp.id
-                """,
-                (self.car_id,),
-            )
-            sessions = cur.fetchall()
-
-        for row in sessions:
-            (
-                charge_id,
-                peak,
-                sample_count,
-                start_epoch,
-                end_epoch,
-                soc_start,
-                soc_end,
-                energy,
-                duration,
-                start_range,
-                end_range,
-            ) = row
-            peak = max(float(peak or 0), peaks.get(int(charge_id), 0.0))
-            if sample_count == 0:
-                self._insert_synthetic_sample(
-                    int(charge_id),
-                    start_epoch,
-                    end_epoch,
-                    soc_start,
-                    soc_end,
-                    energy,
-                    duration,
-                    start_range,
-                    end_range,
-                    peak,
-                )
-            is_dc = peak >= DC_POWER_THRESHOLD_KW
-            with self.conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE charges SET charger_phases = %s, fast_charger_present = %s WHERE charging_process_id = %s",
-                    (None if is_dc else 1, is_dc, charge_id),
-                )
-                self._count("charge_samples_classified", cur.rowcount)
-        self.conn.commit()
-
-    def _insert_synthetic_sample(
-        self,
-        charge_id: int,
-        start_epoch: int | None,
-        end_epoch: int | None,
-        soc_start: Any,
-        soc_end: Any,
-        energy: Any,
-        duration: Any,
-        start_range: Any,
-        end_range: Any,
-        peak: float,
-    ) -> None:
-        when = end_epoch or start_epoch
-        if when is None:
-            return
-        energy = float(energy or 0)
-        duration = float(duration or 0)
-        power = peak or (energy * 60 / duration if duration else 0)
-        is_dc = power >= DC_POWER_THRESHOLD_KW
-        with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO charges
-                    (date, battery_level, usable_battery_level, charge_energy_added,
-                     charger_power, charger_phases, fast_charger_present,
-                     ideal_battery_range_km, rated_battery_range_km, charging_process_id)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                """,
-                (
-                    _utc(int(when)),
-                    soc_end,
-                    soc_end,
-                    energy,
-                    int(round(power)),
-                    None if is_dc else 1,
-                    is_dc,
-                    end_range or start_range or 0,
-                    end_range or start_range or 0,
-                    charge_id,
-                ),
-            )
-            self._count("charge_samples_inserted")
 
     # -- efficiency ------------------------------------------
 
@@ -825,7 +702,6 @@ class Backfill:
         self.fill_charge_ranges_from_soc()
         self.normalise_charge_samples()
         self.clamp_charge_ranges()
-        self.classify_charge_type(merged)
         self.derive_efficiency(merged)
         # Two passes: the first geocodes and links, the second catches any drive
         # whose address was created during that same pass but whose update did

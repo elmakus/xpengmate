@@ -321,8 +321,8 @@ class Importer:
                 (
                     dt.datetime.fromtimestamp(charge.start, dt.timezone.utc).replace(tzinfo=None),
                     dt.datetime.fromtimestamp(charge.end, dt.timezone.utc).replace(tzinfo=None),
-                    charge.energy_dc_kwh or None,
-                    charge.energy_input_kwh or None,
+                    charge.full_pack_kwh,
+                    charge.full_input_kwh,
                     charge.soc_start,
                     charge.soc_end,
                     round(charge.duration_seconds / 60),
@@ -339,6 +339,15 @@ class Importer:
                 ),
             )
             charge_id = int(cur.fetchone()[0])
+            cur.execute("""
+                INSERT INTO xpengmate_export_charge_coverage
+                    (charging_process_id,duration_s,input_s,pack_s,input_observed_kwh,pack_observed_kwh)
+                VALUES (%s,%s,%s,%s,%s,%s)
+                ON CONFLICT(charging_process_id) DO UPDATE SET
+                    duration_s=excluded.duration_s,input_s=excluded.input_s,pack_s=excluded.pack_s,
+                    input_observed_kwh=excluded.input_observed_kwh,pack_observed_kwh=excluded.pack_observed_kwh
+                """, (charge_id, charge.duration_seconds, charge.input_seconds, charge.pack_seconds,
+                      charge.energy_input_kwh, charge.energy_dc_kwh))
             self._insert_charge_sample(cur, charge_id, charge)
             self.store.remember("export-charge", charge.key(), charge_id)
             self._last_charge_id = charge_id
@@ -346,15 +355,10 @@ class Importer:
         self.added_charges += 1
 
     def _insert_charge_sample(self, cur, charge_id: int, charge: Charge) -> None:
-        """One synthetic charge sample.
-
-        TeslaMate classifies AC/DC from the (mode of) ``charger_phases`` in the
-        charge samples and derives battery capacity from the last sample of a
-        session. Without any samples every imported session read as DC and the
-        capacity panels stayed empty. The export only gives a 1 Hz aggregate, so
-        one sample at the end of the session is enough to describe it.
-        """
-        is_dc = charge.peak_power_kw >= 20.0
+        """Record only quantities established by the export; port power is not a connector type."""
+        if charge.full_pack_kwh is None or charge.full_input_kwh is None or charge.range_end is None:
+            _LOGGER.info("Leaving summary without a sample: required pack energy or range unavailable")
+            return
         cur.execute(
             """
             INSERT INTO charges
@@ -367,12 +371,12 @@ class Importer:
                 dt.datetime.fromtimestamp(charge.end, dt.timezone.utc).replace(tzinfo=None),
                 charge.soc_end,
                 charge.soc_end,
-                round(charge.energy_dc_kwh or charge.energy_input_kwh, 2),
+                charge.energy_dc_kwh,
                 int(round(charge.mean_power_kw)),
-                None if is_dc else 1,
-                is_dc,
-                charge.range_end or 0,
-                charge.range_end or 0,
+                None,
+                None,
+                charge.range_end,
+                charge.range_end,
                 charge_id,
             ),
         )
