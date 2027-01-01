@@ -177,19 +177,12 @@ class Importer:
 
     # -- existing coverage ------------------------------------
 
-    def existing_windows(self, table: str, start_column: str = "start_date") -> list[tuple[int, int, int]]:
-        with self.conn.cursor() as cur:
-            cur.execute(
-                f"""
-                SELECT id,
-                       extract(epoch FROM {start_column})::bigint,
-                       COALESCE(extract(epoch FROM end_date)::bigint, extract(epoch FROM {start_column})::bigint)
-                FROM {table}
-                WHERE car_id = %s
-                """,
-                (self.store.car_id,),
-            )
-            return [(int(row[0]), int(row[1]), int(row[2])) for row in cur.fetchall()]
+    def state_windows(self):
+        # Match staged observations at their actual instant; casting epoch to bigint rounds.
+        rows=self.conn.execute("""
+            SELECT id, extract(epoch FROM start_date), extract(epoch FROM coalesce(end_date,start_date))
+            FROM states WHERE car_id=%s""",(self.store.car_id,))
+        return [(i,float(a),float(b)) for i,a,b in rows]
 
     def tracked_export_ids(self, kind: str) -> dict[int, str]:
         with self.conn.cursor() as cur:
@@ -412,7 +405,7 @@ class Importer:
     # -- states -----------------------------------------------
 
     def import_states(self, online: list[tuple[int, int]], sleeping_gap: int = 300) -> None:
-        existing = self.existing_windows("states")
+        existing = self.state_windows()
         proposed: list[tuple[str, int, int]] = []
         for index, (start, end) in enumerate(online):
             if end - start >= MIN_STATE_SECONDS:
@@ -430,15 +423,21 @@ class Importer:
                     ident,a,b=overlaps[0]
                     key="state:"+str(ident)
                     old=self.prior.get(key)
+                    if old and self._state_proof(ident)!=old["row"]:
+                        raise GroupHeld("unproved_state_revision")
                     if old and (a,b)!=(start,end):
-                        current=self._state_proof(ident)
                         cov=old["coverage"]
-                        if not (current==old["row"] and start<=a<b<=end and
+                        if not (start<=a<b<=end and
                                 (start==a or a==cov[0]) and (end==b or b==cov[1])):
                             raise GroupHeld("unproved_state_revision")
-                        self.conn.execute("""UPDATE states SET start_date=to_timestamp(%s) AT TIME ZONE 'UTC',
+                        revised=self.conn.execute("""UPDATE states SET start_date=to_timestamp(%s) AT TIME ZONE 'UTC',
                              end_date=to_timestamp(%s) AT TIME ZONE 'UTC' WHERE car_id=%s AND id=%s AND state=%s""",
                              (start,end,self.store.car_id,ident,state))
+                        if revised.rowcount!=1:
+                            raise GroupHeld("unproved_state_revision")
+                        self.owned.add(key)
+                elif any("state:"+str(i) in self.prior for i,_,_ in overlaps):
+                    raise GroupHeld("unproved_state_revision")
                 continue
             with self.conn.cursor() as cur:
                 cur.execute(
@@ -476,7 +475,7 @@ class Importer:
         if not rows:
             return
         with self.conn.cursor() as cur:
-            cur.execute("DROP TABLE IF EXISTS xpengmate_export_tyres")
+            cur.execute("DROP TABLE IF EXISTS pg_temp.xpengmate_export_tyres")
             cur.execute(
                 """
                 CREATE TEMP TABLE xpengmate_export_tyres (
@@ -670,7 +669,10 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                                     targets[key]={"row":fingerprint,"event":digest(asdict(e)),"coverage":group_coverage}
                         for key in imp.prior.keys() | imp.owned:
                             if key.startswith("state:"):
-                                targets[key]={"row":imp._state_proof(int(key[6:])),"coverage":group_coverage}
+                                current=imp._state_proof(int(key[6:]))
+                                if current is None or (key not in imp.owned and current!=imp.prior[key]["row"]):
+                                    raise GroupHeld("unproved_state_revision")
+                                targets[key]={"row":current,"coverage":group_coverage}
                         if any(file_sha256(i["path"])!=i["sha"] for i in group):
                             raise GroupHeld("source_changed")
                         constituent_shas=sorted(i["sha"] for i in group)

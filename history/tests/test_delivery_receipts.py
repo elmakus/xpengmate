@@ -95,6 +95,45 @@ class ReceiptTests(unittest.TestCase):
             if expected is None: expected=result[0][1:]
             self.assertEqual(result[0][1:],expected)
 
+    def test_same_window_keeps_manual_state_and_subsecond_boundaries(self):
+        # The second file adds no new observation; its different bytes force canonical receipt review.
+        extra=self.root/(uuid4().hex+".zip")
+        sample(self.p,self.vin,1700200000,1700200100)
+        from zipfile import ZIP_STORED
+        def fractional(src,dst):
+            with ZipFile(src) as a, ZipFile(dst,"w",ZIP_STORED) as z:
+                for name in a.namelist():
+                    lines=a.read(name).decode().splitlines()
+                    z.writestr(name,"\n".join([lines[0]]+[line.replace(",",".25,",1) for line in lines[1:]])+"\n")
+        frac=self.root/(uuid4().hex+".zip");fractional(self.p,frac)
+        extra.write_bytes(frac.read_bytes())
+        with ZipFile(extra,"a") as z:z.comment=b"a different delivery"
+        self.assertTrue(import_exports(self.dsn,self.vin,80,[frac])["ok"])
+        good=import_exports(self.dsn,self.vin,80,[extra],retained=[frac,extra])
+        self.assertTrue(good["ok"],good)
+        latest=self.root/(uuid4().hex+".zip");latest.write_bytes(extra.read_bytes())
+        with ZipFile(latest,"a") as z:z.comment=b"one more delivery"
+        with psycopg.connect(self.dsn) as c:
+            state=c.execute("SELECT s.id,extract(epoch FROM s.start_date) FROM states s JOIN cars c ON c.id=s.car_id WHERE vin=%s",(self.vin,)).fetchone()
+            self.assertIsNotNone(state)
+            self.assertEqual(float(state[1]),1700200000.25)
+            c.execute("UPDATE states SET state='offline' WHERE id=%s",(state[0],))
+        res=import_exports(self.dsn,self.vin,80,[latest],retained=[frac,extra,latest])
+        self.assertFalse(res["ok"],res)
+        self.assertEqual(res["files"][0]["reason"],"unproved_state_revision")
+        with psycopg.connect(self.dsn) as c:
+            self.assertEqual(c.execute("SELECT state FROM states WHERE id=%s",(state[0],)).fetchone(),("offline",))
+
+    def test_same_integer_window_never_adopts_manual_change_as_its_own(self):
+        other=self.root/(uuid4().hex+".zip");other.write_bytes(self.p.read_bytes())
+        with ZipFile(other,"a") as z:z.comment=b"different receipt"
+        self.assertTrue(import_exports(self.dsn,self.vin,80,[self.p])["ok"])
+        with psycopg.connect(self.dsn) as c:
+            c.execute("UPDATE states SET state='offline' WHERE car_id=(SELECT id FROM cars WHERE vin=%s)",(self.vin,))
+        result=import_exports(self.dsn,self.vin,80,[other],retained=[other,self.p])
+        self.assertFalse(result["ok"],result)
+        self.assertEqual(result["files"][0]["reason"],"unproved_state_revision")
+
     def test_missing_prior_and_source_changed_rows_do_not_undo_independent_file(self):
         parts=[self.root/(uuid4().hex+".zip") for _ in range(3)]
         shas=[sample(p,self.vin,*span) for p,span in zip(parts,[(1700200000,1700200120),
