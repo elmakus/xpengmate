@@ -116,6 +116,84 @@ class ReceiptTests(unittest.TestCase):
         r=import_exports(self.dsn,self.vin,80,[bad,self.p])
         self.assertFalse(r["ok"]);self.assertEqual({f["sha256"]:f["state"] for f in r["files"]},{expected:"held",self.sha:"committed"})
 
+    def test_corrupt_compressed_member_is_held_and_other_archive_commits(self):
+        import lzma
+        import zipfile
+        import zlib
+        from zip_read_fixtures import corrupt_member
+        for codec, expected in ((zipfile.ZIP_DEFLATED, zlib.error), (zipfile.ZIP_LZMA, lzma.LZMAError)):
+            for reverse in (False, True):
+                with self.subTest(codec=codec, reverse=reverse):
+                    vin = "SYNTH-" + uuid4().hex[:9].upper()
+                    valid, broken = (self.root / (uuid4().hex + ".zip") for _ in range(2))
+                    good_sha = sample(valid, vin)
+                    broken.write_bytes(corrupt_member(valid.read_bytes(), codec))
+                    bad_sha = hashlib.sha256(broken.read_bytes()).hexdigest()
+                    # Prove a genuine decompressor failure, not an invalid central directory.
+                    with zipfile.ZipFile(broken) as archive, self.assertRaises(expected):
+                        archive.read(archive.namelist()[0])
+                    result = import_exports(self.dsn, vin, 80, [valid, broken] if reverse else [broken, valid])
+                    self.assertFalse(result["ok"])
+                    self.assertEqual({f["sha256"]: (f["state"], f.get("reason")) for f in result["files"]},
+                                     {bad_sha: ("held", "unverified_input"), good_sha: ("committed", None)})
+                    with psycopg.connect(self.dsn) as conn:
+                        self.assertNotEqual(lookup_receipt(conn, vin, bad_sha)["state"], "committed")
+                        self.assertEqual(lookup_receipt(conn, vin, good_sha)["state"], "committed")
+                        self.assertEqual(conn.execute("SELECT count(*) FROM drives d JOIN cars c ON c.id=d.car_id WHERE vin=%s", (vin,)).fetchone()[0], 1)
+
+    def test_eof_at_member_reader_is_held_and_independent_archive_commits(self):
+        import zipfile
+        from unittest.mock import patch
+        for reverse in (False, True):
+            vin = "SYNTH-" + uuid4().hex[:9].upper()
+            valid, broken = (self.root / (uuid4().hex + ".zip") for _ in range(2))
+            good_sha = sample(valid, vin)
+            bad_sha = sample(broken, vin, 1700100000, 1700100200)
+            original_open = zipfile.ZipFile.open
+
+            def read_member(archive, *args, **kwargs):
+                if Path(archive.filename).name == broken.name:
+                    raise EOFError("synthetic truncated member read")
+                return original_open(archive, *args, **kwargs)
+
+            with patch.object(zipfile.ZipFile, "open", read_member):
+                result = import_exports(self.dsn, vin, 80, [valid, broken] if reverse else [broken, valid])
+            self.assertFalse(result["ok"])
+            self.assertEqual({f["sha256"]: (f["state"], f.get("reason")) for f in result["files"]},
+                             {bad_sha: ("held", "unverified_input"), good_sha: ("committed", None)})
+            with psycopg.connect(self.dsn) as conn:
+                self.assertNotEqual(lookup_receipt(conn, vin, bad_sha)["state"], "committed")
+                self.assertEqual(lookup_receipt(conn, vin, good_sha)["state"], "committed")
+
+    def test_compressed_read_failure_during_group_stage_rolls_back_and_next_group_commits(self):
+        import lzma
+        import zlib
+        from unittest.mock import patch
+        import export_import
+        real = export_import.export_enrich.enrich
+        for failure in (EOFError, zlib.error, lzma.LZMAError):
+            vin = "SYNTH-" + uuid4().hex[:9].upper()
+            broken, valid = (self.root / (uuid4().hex + ".zip") for _ in range(2))
+            bad_sha = sample(broken, vin)
+            good_sha = sample(valid, vin, 1700100000, 1700100200)
+
+            def fail_second_read(store, paths, **kwargs):
+                if Path(paths[0]).name == broken.name:
+                    # The failed group has already inserted a drive in its transaction.
+                    self.assertEqual(store.conn.execute("SELECT count(*) FROM drives WHERE car_id=%s", (store.car_id,)).fetchone()[0], 1)
+                    raise failure("synthetic compressed member read failure during enrichment")
+                return real(store, paths, **kwargs)
+
+            with patch.object(export_import.export_enrich, "enrich", side_effect=fail_second_read):
+                result = import_exports(self.dsn, vin, 80, [broken, valid])
+            self.assertFalse(result["ok"])
+            self.assertEqual({f["sha256"]: (f["state"], f.get("reason")) for f in result["files"]},
+                             {bad_sha: ("failed", "required_stage_failed"), good_sha: ("committed", None)})
+            with psycopg.connect(self.dsn) as conn:
+                self.assertNotEqual(lookup_receipt(conn, vin, bad_sha)["state"], "committed")
+                self.assertEqual(lookup_receipt(conn, vin, good_sha)["state"], "committed")
+                self.assertEqual(conn.execute("SELECT count(*) FROM drives d JOIN cars c ON c.id=d.car_id WHERE vin=%s", (vin,)).fetchone()[0], 1)
+
     def test_writer_retains_session_lock_across_commits_and_death_releases_it(self):
         ctx=multiprocessing.get_context("spawn")
         a,b=ctx.Pipe();p=ctx.Process(target=worker_lock,args=(self.dsn,b));p.start()

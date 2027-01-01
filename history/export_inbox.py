@@ -3,17 +3,22 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import lzma
 import os
 from pathlib import Path
 import shutil
 import tempfile
 import uuid
 import zipfile
+import zlib
 
 MAX_FILES = 16
 MAX_FILE_BYTES = 1024**3
 MAX_BATCH_BYTES = 2*MAX_FILE_BYTES
 MAX_EXPANDED_BYTES = 4*MAX_FILE_BYTES
+
+# ZIP directory/stream failures from the supported stdlib codecs. BZIP2 uses OSError.
+ZIP_READ_ERRORS = (zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError)
 
 class NameConflict(ValueError):
     pass

@@ -67,6 +67,15 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(server.committed_files(self.root)),[])
         self.assertEqual(self.jobs,[])
 
+    async def test_corrupt_compressed_member_rejects_whole_upload_before_publication(self):
+        from zip_read_fixtures import corrupt_member
+        for codec in (zipfile.ZIP_DEFLATED, zipfile.ZIP_LZMA):
+            with self.subTest(codec=codec):
+                broken = bytes(corrupt_member(archive(), codec))
+                self.assertEqual(await self.send([("first.zip", archive()), ("broken.zip", broken)]), 400)
+                self.assertEqual(list(server.committed_files(self.root)), [])
+                self.assertEqual(self.jobs, [])
+
     async def test_alias_is_idempotent_and_collision_keeps_original_batch(self):
         self.assertEqual(await self.send([("first.zip",archive())]),200)
         paths=list(server.committed_files(self.root))

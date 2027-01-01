@@ -21,7 +21,6 @@ from capacity import capacity
 
 import asyncio
 import hashlib
-import zipfile
 import json
 import logging
 import os
@@ -32,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-from export_inbox import (MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, NameConflict, batches,
+from export_inbox import (MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, ZIP_READ_ERRORS, NameConflict, batches,
                           claim_batch, clean_stages, committed_files, failed_batches, mark_failed, mark_done, verified_files,
                           publish, stage_batch, validate_zip)
 from history_vehicle import vehicle_id
@@ -446,7 +445,7 @@ class HistoryService:
             return web.json_response({"error":"could not verify destination vehicle"},status=503)
         except NameConflict as exc:
             return web.json_response({"error":str(exc)},status=409)
-        except (ValueError, OSError, EOFError, zipfile.BadZipFile, RuntimeError, AssertionError):
+        except (ValueError, OSError, RuntimeError, AssertionError, *ZIP_READ_ERRORS):
             return web.json_response({"error":"invalid or incomplete ZIP batch"},status=400)
         self._schedule_exports()
         return web.json_response({"ok":True,"started":bool(batch),"files":files})

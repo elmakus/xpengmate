@@ -32,12 +32,11 @@ import logging
 import os
 import sys
 import tempfile
-import zipfile
 from export_receipts import ATTEMPTS, note_attempt, STAGES, GroupHeld, alias, lookup_receipt, overlapping_groups
 from pathlib import Path
 from typing import Any
 
-from export_inbox import MAX_FILE_BYTES, MAX_BATCH_BYTES
+from export_inbox import MAX_FILE_BYTES, MAX_BATCH_BYTES, ZIP_READ_ERRORS
 from frozen_zip import copy_zip
 from history_writer import writer, WriterBusy
 from export_owned import allow_revision, ownership, digest
@@ -669,7 +668,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                                  "hi":data.timer_end,"moving_edges":[data.first_moving_odo,data.last_moving_odo],"charge_edges":[data.first_charge_odo,data.last_charge_odo],"old":False}
                 except GroupHeld as exc:
                     outcome(sha,"held",str(exc))
-                except (ValueError,OSError,csv.Error,RuntimeError,zipfile.BadZipFile):
+                except (ValueError, OSError, csv.Error, RuntimeError, *ZIP_READ_ERRORS):
                     outcome(sha,"held","unverified_input")
                 except sqlite3.Error:
                     outcome(sha,"failed","staging_failed")
@@ -782,7 +781,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                     pending(old,fresh)
                     for item in fresh:
                         outcome(item["sha"],"held",str(exc))
-                except (ValueError, OSError, RuntimeError, csv.Error, sqlite3.Error, zipfile.BadZipFile, psycopg.Error):
+                except (ValueError, OSError, RuntimeError, csv.Error, sqlite3.Error, psycopg.Error, *ZIP_READ_ERRORS):
                     if locked.closed:
                         raise
                     pending(old,fresh)
