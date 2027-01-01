@@ -25,6 +25,6 @@ VOLUME ["/data"]
 EXPOSE 8201
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD python -c "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8201/healthz',timeout=4).status==200 else 1)"
+    CMD python -m xpeng_engine.healthcheck
 
 CMD ["python", "-m", "xpeng_engine"]
