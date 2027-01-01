@@ -845,8 +845,8 @@ def _revise_owned(store, kind, before, after):
     key = store.scope + store.vin + ":" + when
     target = store.conn.execute("SELECT target_id FROM xpengmate_import WHERE kind=%s AND source_key=%s",
                                 (track, key)).fetchone()
-    if not target:  # an overlapping native/export/legacy row was never ours to rewrite
-        return
+    if not target:
+        raise ValueError(f"{kind}: changed source projection lacks proven ownership")
     setters = ", ".join(f"{col}=%s" for col in changes)
     instant = "date" if kind == "positions" else "start_date"
     # Recast the prior source projection through PostgreSQL's destination column
@@ -877,11 +877,18 @@ def apply_snapshot(store, source, trips, sessions, positions, tyres, intervals):
         with store.conn.transaction():
             store.conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("xpengmate:" + store.vin,))
             store.prepare()
-            store.conn.execute("""CREATE TABLE IF NOT EXISTS xpengmate_snapshot (
-                car_id integer NOT NULL REFERENCES cars(id), source text NOT NULL, manifest jsonb NOT NULL,
-                PRIMARY KEY (car_id,source))""")
             prev = store.conn.execute("SELECT manifest FROM xpengmate_snapshot WHERE car_id=%s AND source=%s FOR UPDATE",
                                       (store.car_id, source)).fetchone()
+            if not prev:
+                # An old unscoped key says who the car is, not who supplied its row.
+                # Do not mark incoming values as applied when that row will be skipped.
+                for kind, (track, _) in _SNAPSHOT_TABLES.items():
+                    keys = [store.vin + ":" + token[0] for token in manifest[kind].values()]
+                    if keys and store.conn.execute(
+                        "SELECT 1 FROM xpengmate_import WHERE kind=%s AND source_key=ANY(%s) LIMIT 1",
+                        (track, keys),
+                    ).fetchone():
+                        raise ValueError(f"{kind}: legacy source ownership is unproven")
             for kind, prior in (prev[0] if prev else {}).items():
                 current = manifest[kind]
                 if prior.keys() - current.keys():
@@ -921,7 +928,6 @@ def run(args: argparse.Namespace) -> int:
         print("XPENG_VIN is required", file=sys.stderr)
         return 2
 
-    api = Evconduit(supabase_url, service_key)
     store = Store(dsn, vin, float(args.usable_kwh))
     try:
         if args.enrich_only:
@@ -930,6 +936,7 @@ def run(args: argparse.Namespace) -> int:
             store.prepare()
             export_enrich.enrich(store, export_enrich.resolve_zip(export_zip))
             return 0
+        api = Evconduit(supabase_url, service_key)
         trips = validated_rows(api.trips(vin), vin, "trips")
         sessions = validated_rows(api.charging_sessions(vin), vin, "sessions")
         positions = validated_rows(api.positions(vin), vin, "positions")

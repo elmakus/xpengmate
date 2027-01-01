@@ -146,3 +146,19 @@ class SnapshotDBTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"changed"):
             self.apply([dict(self.trip,distance_km=11)])
         self.assertEqual(self.rows(),manual)
+
+    def test_unattributed_legacy_or_lost_receipt_cannot_advance_manifest(self):
+        self.apply([self.trip])
+        before=self.rows()
+        conn=self.store.conn
+        get=lambda:conn.execute("SELECT manifest FROM xpengmate_snapshot WHERE car_id=%s AND source='api'",(self.store.car_id,)).fetchone()
+        original=get()
+        conn.execute("UPDATE xpengmate_import SET source_key=substr(source_key,5) WHERE kind='drive' AND target_id=%s",(before[0][0],))
+        conn.commit()
+        with self.assertRaisesRegex(ValueError,"ownership"):
+            self.apply([dict(self.trip,distance_km=22)])
+        self.assertEqual(get(),original)
+        conn.execute("DELETE FROM xpengmate_snapshot WHERE car_id=%s",(self.store.car_id,));conn.commit()
+        with self.assertRaisesRegex(ValueError,"legacy"):
+            self.apply([dict(self.trip,distance_km=22)])
+        self.assertIsNone(get());self.assertEqual(self.rows(),before)
