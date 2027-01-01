@@ -80,6 +80,13 @@ class AdminApiTest(unittest.IsolatedAsyncioTestCase):
         async with session.get(f"{self.base}{path}", headers=self.headers) as response:
             return response.status, await response.json()
 
+    async def test_blank_secret_is_not_saved_over_a_working_token(self):
+        runtime.write_runtime(self.config.runtime_file, {"source":"provider","provider_url":"http://test.invalid","provider_token":"only-a-fixture"})
+        async with aiohttp.ClientSession() as session:
+            async with session.put(f"{self.base}/config", headers=self.headers, json={"provider_token":""}) as response:
+                self.assertEqual(response.status,200)
+        self.assertEqual(runtime.read_runtime(self.config.runtime_file)["provider_token"],"only-a-fixture")
+
     async def test_requires_admin_token(self) -> None:
         async with aiohttp.ClientSession() as session:
             async with session.get(f"{self.base}/status") as response:

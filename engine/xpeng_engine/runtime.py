@@ -65,16 +65,19 @@ def _validate(values):
 
 
 
+def normalized_update(update: dict[str, Any]) -> dict[str, Any]:
+    # The settings form omits unmodified values and sends blank secret inputs.
+    return {k: v for k, v in update.items() if k in EDITABLE.values()
+            and v is not None and not (isinstance(v, str) and not v.strip())}
+
+
 def write_runtime(path: str, update: dict[str, Any]) -> dict[str, Any]:
     """Merge `update` into the runtime file atomically, mode 0600."""
     current = read_runtime(path)
-    allowed = set(EDITABLE.values())
-    for key, value in update.items():
-        if key not in allowed:
-            continue
-        if value is None:
-            continue
-        current[key] = value
+    changed = normalized_update(update)
+    if not changed:
+        return current
+    current.update(changed)
     _validate(current)
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
