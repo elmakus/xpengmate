@@ -80,7 +80,7 @@
           </div>
         </div>
 
-        <%= unless is_nil(@charging_process.charge_energy_added) do %>
+        <%= if @charging_process.charge_energy_added || @charging_process.charge_energy_used do %>
           <div class="control">
             <div id="energy-tag" class="tags has-addons">
               <span class="tag is-warning is-light">
@@ -90,7 +90,7 @@
                 {Decimal.round(
                   Decimal.max(
                     @charging_process.charge_energy_used || 0,
-                    @charging_process.charge_energy_added
+                    @charging_process.charge_energy_added || 0
                   ),
                   2
                 )} kWh
