@@ -131,7 +131,7 @@
         "textMode": "value",
         "wideLayout": true
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -243,7 +243,7 @@
         "textMode": "value",
         "wideLayout": true
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -369,7 +369,7 @@
         "textMode": "value",
         "wideLayout": true
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -669,7 +669,7 @@
           }
         ]
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -780,7 +780,7 @@
         "textMode": "value",
         "wideLayout": true
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -890,7 +890,7 @@
         "cellHeight": "sm",
         "showHeader": true
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -1000,7 +1000,7 @@
         "cellHeight": "sm",
         "showHeader": true
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {

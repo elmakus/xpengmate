@@ -307,9 +307,11 @@
             "desc": true,
             "displayName": "Start Time"
           }
-        ]
+        ],
+        "zebraStriping": false,
+        "showRowNumbers": false
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {

@@ -98,7 +98,7 @@
         },
         "textMode": "value_and_name"
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -162,7 +162,7 @@
         },
         "textMode": "value_and_name"
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -226,7 +226,7 @@
         },
         "textMode": "value_and_name"
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -290,7 +290,7 @@
         },
         "textMode": "value_and_name"
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -472,7 +472,7 @@
           "sort": "none"
         }
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -574,7 +574,7 @@
           "sort": "none"
         }
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -701,7 +701,7 @@
         },
         "mode": "candles"
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {

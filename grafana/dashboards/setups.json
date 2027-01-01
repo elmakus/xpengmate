@@ -101,7 +101,7 @@
         "textMode": "value",
         "wideLayout": true
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -152,7 +152,7 @@
         "content": "### How drives are attributed\n\nA setup is **one aspect** of the car over an **inclusive** date range: the tyres\nthat were fitted, a trailer being towed, a roof box, a load. Aspects are\nindependent, so their ranges may overlap - fitting new tyres does not end a\nroof box period.\n\nEach drive is attributed to the **newest** setup of each aspect (the highest\nstart date) whose range covers the drive's **local calendar day**. That is the\nday the owner changed the setup, not the UTC day, so one drive can appear under\ntyres *and* under towing. Nothing is written onto the drive: correcting a date\nrange re-tags the history instead of leaving stale tags behind.\n\n**Not recorded** is the baseline for an aspect that has setups but none covering\na drive; it is what a tyre change, a trailer or a roof box is compared against.\nOnly aspects with at least one setup appear here - add one on the `/setups`\npage in the app.\n\nEnergy is the same estimate as the Efficiency dashboard: the preferred range\ndrop times the car's efficiency. Drives without a usable range drop are left\nout. The *min. distance per drive* filter excludes short trips, and the dashboard's time range limits the drives considered. The /setups page in the app applies neither, so its totals cover every drive.",
         "mode": "markdown"
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "title": "How setups are attributed",
       "type": "text"
     },
@@ -321,7 +321,7 @@
         "xTickLabelRotation": 0,
         "xTickLabelSpacing": 100
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -460,7 +460,7 @@
           "sort": "none"
         }
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
@@ -829,7 +829,7 @@
         },
         "showHeader": true
       },
-      "pluginVersion": "13.2.1",
+      "pluginVersion": "13.4.1",
       "targets": [
         {
           "datasource": {
