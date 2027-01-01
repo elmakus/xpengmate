@@ -610,7 +610,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                     if data.timer_start is None or data.timer_end is None:
                         raise GroupHeld("missing_coverage")
                     inputs[sha]={"sha":sha,"path":str(path),"aliases":[path.name],"lo":data.timer_start,
-                                 "hi":data.timer_end,"old":False}
+                                 "hi":data.timer_end,"charge_edges":[data.first_charge_odo,data.last_charge_odo],"old":False}
                 except GroupHeld as exc:
                     outcome(sha,"held",str(exc))
                 except (ValueError,OSError,zipfile.BadZipFile):
@@ -629,7 +629,8 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                         outcome(item["sha"],"held","unbounded_previous_receipt")
                     return result
                 lo,hi=(proof or {}).get("coverage",[lo,hi])
-                entries.append({"sha":sha,"lo":lo,"hi":hi,"old":True,"proof":proof or {}})
+                entries.append({"sha":sha,"lo":lo,"hi":hi,"old":True,"proof":proof or {},
+                                "charge_edges":(proof or {}).get("charge_edges", [None,None])})
             for group in overlapping_groups(entries):
                 fresh=[i for i in group if not i["old"]]
                 if not fresh:
@@ -707,7 +708,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                             data=parts[item["path"]]
                             proof={"version":1,"stages":list(STAGES),"coverage":[item["lo"],item["hi"]],
                                    "aliases":sorted(set(item["aliases"])-{Path(item["path"]).name}),
-                                   "inputs":constituent_shas,"targets":targets,
+                                   "inputs":constituent_shas,"targets":targets,"charge_edges":item["charge_edges"],
                                    "rows":{"drives":len(merged.drives),"charges":len(merged.charges)}}
                             imp.record_file(data,item["sha"],os.path.getsize(item["path"]),proof)
                     for item in fresh:
