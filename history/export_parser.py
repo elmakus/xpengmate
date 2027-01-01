@@ -27,6 +27,7 @@ import csv
 import heapq
 import io
 import logging
+import re
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -152,19 +153,22 @@ def _clean_odometer(value: float | None) -> float | None:
 
 
 def _members(archive: zipfile.ZipFile, suffix: str) -> list[str]:
-    """Base file and numbered parts, in time order."""
-    names = [n for n in archive.namelist() if suffix in n and n.endswith(".csv")]
-
-    def part(name: str) -> int:
-        stem = Path(name).stem
-        if "_part" not in stem:
-            return 0
-        try:
-            return int(stem.rsplit("_part", 1)[1])
-        except (ValueError, IndexError):
-            return 99
-
-    return sorted(names, key=part)
+    """Match one dataset per basename; accept the XPENG prefix and numbered parts."""
+    parts = {}
+    pattern = re.compile(r"(?:.*_)?" + re.escape(suffix) + r"(?:_part([0-9]+))?\.csv", re.I)
+    for member in archive.namelist():
+        basename = Path(member).name.lower()
+        if not basename.endswith(".csv") or suffix not in basename:
+            continue
+        match = pattern.fullmatch(basename)
+        if not match or sum(basename.count(d) for d in
+                            ("driving_operation_di", "driving_power_energy_di", "driving_status_di")) != 1:
+            raise ValueError("ambiguous export dataset name")
+        part = int(match[1]) if match[1] is not None else 0
+        if part in parts:
+            raise ValueError("duplicate export dataset part")
+        parts[part] = member
+    return [parts[part] for part in sorted(parts)]
 
 
 def validate_identity(path: str, target: str, vehicles: list[str]) -> None:
