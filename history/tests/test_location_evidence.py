@@ -52,3 +52,34 @@ class LocationEvidenceTests(unittest.TestCase):
             self.point(self.store,t+dt.timedelta(minutes=4),lat=8)
             self.back.link_positions_and_locations()
             self.assertEqual(result(),(None,0))
+
+    def test_full_backfill_separates_odometer_from_unproved_or_shared_geography(self):
+        t=self.now
+        def at(s):return t+dt.timedelta(seconds=s)
+        c=self.store.conn
+        car=self.a
+        def drive(start,end):
+            return c.execute("INSERT INTO drives (car_id,start_date,end_date) VALUES (%s,%s,%s) RETURNING id",
+                             (car,at(start),at(end))).fetchone()[0]
+        d1,d2=drive(0,60),drive(60,120)
+        # An unowned legacy relay coordinate and a single shared endpoint are not fixes.
+        c.execute("INSERT INTO positions (car_id,date,latitude,longitude,odometer) VALUES (%s,%s,12,23,10)",(car,at(15)))
+        shared=self.point(self.store,at(60))
+        c.execute("UPDATE positions SET odometer=11 WHERE id=%s",(shared,))
+        cp=c.execute("INSERT INTO charging_processes(car_id,start_date,end_date,cost) VALUES (%s,%s,%s,0) RETURNING id",
+                     (car,at(150),at(210))).fetchone()[0]
+        c.execute("INSERT INTO positions (car_id,date,latitude,longitude,odometer) VALUES (%s,%s,12,23,12)",(car,at(160)))
+        c.commit()
+        with patch.object(self.back,"_reverse_geocode",side_effect=AssertionError("no lookup")):
+            self.back.run(None)
+            with psycopg.connect(self.dsn) as reader:
+                coords=reader.execute("SELECT start_position_id,end_position_id FROM drives WHERE id IN (%s,%s) ORDER BY id",(d1,d2)).fetchall()
+                self.assertEqual(coords,[(None,None),(None,None)])
+                self.assertEqual(reader.execute("SELECT start_km FROM drives WHERE id=%s",(d1,)).fetchone()[0],10)
+                self.assertEqual(reader.execute("SELECT position_id,cost FROM charging_processes WHERE id=%s",(cp,)).fetchone(),(None,0))
+            valid=self.point(self.store,at(80))
+            old_manual=self.point(self.store,at(-200))
+            c.execute("UPDATE drives SET start_position_id=%s WHERE id=%s",(old_manual,d2));c.commit()
+            self.back.run(None)
+            with psycopg.connect(self.dsn) as reader:
+                self.assertEqual(reader.execute("SELECT start_position_id,end_position_id FROM drives WHERE id=%s",(d2,)).fetchone(),(old_manual,valid))
