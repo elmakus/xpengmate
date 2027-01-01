@@ -32,3 +32,9 @@ class SetupContract(unittest.TestCase):
         for v in ('NaN','-1','0','1e900','xxx'):
             with patch.dict(os.environ,{'XPENG_USABLE_BATTERY_KWH':v},clear=True),self.assertRaises(config.ConfigError):
                 config.load_config()
+
+    def test_empty_update_does_not_create_an_invalid_first_run_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=pathlib.Path(tmp)/"engine.json"
+            self.assertEqual(runtime.write_runtime(str(path),{}),{})
+            self.assertFalse(path.exists())

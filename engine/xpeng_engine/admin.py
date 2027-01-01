@@ -140,6 +140,9 @@ class AdminServer:
             return web.json_response(
                 {"error": f"unknown settings: {', '.join(sorted(unknown))}"}, status=400
             )
+        update = runtime.normalized_update(update)
+        if not update:
+            return web.json_response({"ok": True, "restarting": False})
         if update.get("source") and update["source"] not in ("xpeng", "provider", "ha"):
             return web.json_response({"error": "invalid source"}, status=400)
         try:
@@ -231,7 +234,7 @@ class AdminServer:
         actually be in force after the restart.
         """
         stored = runtime.read_runtime(self.config.runtime_file)
-        effective = {**stored, **{k: v for k, v in update.items() if v not in (None, "")}}
+        effective = {**stored, **update}
         source = str(effective.get("source") or self.config.source)
 
         def value(key: str, fallback: str = "") -> str:
