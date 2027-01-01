@@ -147,7 +147,11 @@ class Config:
     def validate(self) -> None:
         problems: list[str] = []
         capacity(self.usable_battery_kwh)
-        if self.source == "setup": return
+        if self.simulate and (not self.simulate_file or not os.path.isfile(self.simulate_file)):
+            problems.append("XPENG_SIMULATE_FILE must be an existing file in simulate mode")
+        if self.source == "setup":
+            if problems: raise ConfigError("; ".join(problems))
+            return
         if self.source not in ("xpeng", "provider", "ha"):
             problems.append(f"XPENG_SOURCE must be xpeng, provider or ha (got {self.source!r})")
         if self.source == "provider":
@@ -190,8 +194,6 @@ class Config:
                     "XPENG_PROVIDER_TOKEN must be set (at least 8 characters); "
                     "xpengmate sends it as TOKEN and every provider route needs it"
                 )
-        if self.simulate and not self.simulate_file:
-            problems.append("XPENG_SIMULATE_FILE is required in simulate mode")
         if problems:
             raise ConfigError("; ".join(problems))
 
