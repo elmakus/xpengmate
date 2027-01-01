@@ -105,6 +105,16 @@ defmodule TeslaMate.Vehicles.Vehicle.ReadModel do
     )
   end
 
+  @doc "A delayed drive poll can refresh poll-only fields without reviving its old motion."
+  def observe_historical_poll(
+        %__MODULE__{base: %Vehicle{drive_state: %Drive{timestamp: last}}} = model,
+        %Vehicle{drive_state: %Drive{timestamp: time}} = vehicle
+      )
+      when is_integer(time) and is_integer(last) and time > last,
+      do: %__MODULE__{model | base: vehicle, polled?: true}
+
+  def observe_historical_poll(model, _vehicle), do: model
+
   @doc "A frame observes its fields at its time."
   def observe_frame(%__MODULE__{} = model, %Stream.Data{} = frame) do
     time = DateTime.to_unix(frame.time, :millisecond)

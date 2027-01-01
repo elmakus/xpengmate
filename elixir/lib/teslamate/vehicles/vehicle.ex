@@ -447,11 +447,11 @@ defmodule TeslaMate.Vehicles.Vehicle do
              vehicle_state: %VehicleState{},
              vehicle_config: %VehicleConfig{}
            }, %Data{}} ->
-            # A delayed drive poll is historical, not the new display state.
+            # Late motion belongs in history; a newer poll can still carry range or climate.
             data =
               if state == :driving and data.driving_status == :available and
                    historical_drive_poll?(vehicle.drive_state.timestamp, data) do
-                data
+                %Data{data | shown: ReadModel.observe_historical_poll(data.shown, vehicle)}
               else
                 log_service_mode_transition(data.last_response, vehicle, data.car.id)
                 %Data{data | last_response: vehicle, shown: observe_poll(vehicle, data)}

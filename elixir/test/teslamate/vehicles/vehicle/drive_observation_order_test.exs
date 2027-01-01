@@ -44,4 +44,62 @@ defmodule TeslaMate.Vehicles.Vehicle.DriveObservationOrderTest do
       refute_received {:start_drive, _}
     end
   end
+
+  @tag :capture_log
+  test "a delayed poll can update range and climate, never roll back the drive or newer poll", %{
+    test: name
+  } do
+    t = DateTime.to_unix(DateTime.utc_now(), :millisecond)
+
+    poll = fn delta, temp, range ->
+      ms = t + delta
+
+      online_event(ms,
+        drive_state: %{shift_state: "P", speed: 0},
+        charge_state: %{
+          timestamp: ms,
+          battery_level: 40,
+          usable_battery_level: 39,
+          est_battery_range: range
+        },
+        climate_state: %{timestamp: ms, inside_temp: temp}
+      )
+    end
+
+    :ok =
+      start_vehicle(name, [
+        {:ok, online_event(t - 1)},
+        {:ok, drive_event(t, "D", 10)},
+        held({:ok, poll.(15, 18.5, 100)}),
+        held({:ok, poll.(14, 5.0, 50)}),
+        held({:ok, drive_event(t + 30, "P", 0)}),
+        held({:error, :closed})
+      ])
+
+    assert_receive {:start_drive, _}
+    assert_receive :continue?
+    at = DateTime.from_unix!(t + 22, :millisecond)
+    send(name, {:stream, %Frame{time: at, shift_state: "R", speed: 20, soc: 66}})
+    assert_receive {:insert_position, drive, %{date: ^at}}
+
+    for delta <- [15, 14] do
+      stamp = DateTime.from_unix!(t + delta, :millisecond)
+      send(:"api_#{name}", :continue)
+      assert_receive {:insert_position, ^drive, %{date: ^stamp}}
+      assert_receive :continue?
+
+      assert {:driving, %{last_response: %{drive_state: %{shift_state: "R"}}}} =
+               :sys.get_state(name)
+
+      summary = TeslaMate.Vehicles.Vehicle.summary(Process.whereis(name))
+      assert summary.inside_temp == 18.5
+      assert summary.battery_level == 66
+      assert summary.usable_battery_level == 39
+      assert_in_delta summary.est_battery_range_km, 160.93, 0.01
+      refute_received {:close_drive, _, _}
+    end
+
+    send(:"api_#{name}", :continue)
+    assert_receive {:close_drive, ^drive, _}
+  end
 end
