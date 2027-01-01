@@ -155,10 +155,12 @@ defmodule TeslaMateWeb.SetupsLiveTest do
       text = Floki.text(table)
       assert text =~ "Winter tyres"
       assert text =~ "Not recorded"
-      assert text =~ "153.0 Wh/km"
+      assert Enum.all?(Floki.find(table, "tbody tr"), fn row ->
+               row |> Floki.find("td") |> Enum.at(3) |> Floki.text() |> String.trim() == "—"
+             end)
     end
 
-    test "sorts each aspect by consumption ascending", %{conn: conn} do
+    test "keeps both setups visible when consumption is unknown", %{conn: conn} do
       car = car_fixture()
 
       setup_fixture(car, %{
@@ -173,10 +175,8 @@ defmodule TeslaMateWeb.SetupsLiveTest do
         ended_at: ~D[2026-02-28]
       })
 
-      # 50 km of rated range: 153.0 Wh/km.
       drive_fixture(car)
 
-      # 25 km of rated range: 76.5 Wh/km.
       drive_fixture(car, %{
         start_date: ~U[2026-02-15 09:00:00.000000Z],
         end_date: ~U[2026-02-15 10:00:00.000000Z],
@@ -205,7 +205,7 @@ defmodule TeslaMateWeb.SetupsLiveTest do
 
       assert {:ok, _view, html} = live(conn, "/setups")
 
-      assert html =~ "Wh/mi"
+      refute html =~ "246.2 Wh/mi"
       assert html =~ "31.1 mi"
     end
 

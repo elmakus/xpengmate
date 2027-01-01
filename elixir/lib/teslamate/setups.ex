@@ -18,7 +18,7 @@ defmodule TeslaMate.Setups do
 
   import Ecto.Query, warn: false
 
-  alias TeslaMate.{Log, Repo, Settings}
+  alias TeslaMate.{Log, Repo}
   alias TeslaMate.Setups.Setup
 
   ## Setups
@@ -114,18 +114,15 @@ defmodule TeslaMate.Setups do
   no setup of an aspect covers appear with a `nil` label: that is the baseline
   a roof box or a trailer is compared against.
 
-  Energy is TeslaMate's own estimate - the drop in the car's `preferred_range`
-  range times the car's rated `efficiency` - so drives without a usable range
-  drop, a distance or a car efficiency are left out. That is the same basis the
-  Efficiency dashboard uses, so the two agree.
+  Energy and consumption are unavailable without verified fixed-range loss
+  and an independently established efficiency. A missing estimate does not
+  remove the drive or its recorded distance, temperature or duration.
 
   `consumption_wh_km` is `nil` when the distance aggregate is zero or the
   energy could not be estimated. Formatting into the owner's units is the
   caller's job.
   """
   def comparison do
-    range = preferred_range_key()
-
     sql = """
     WITH aspects AS (
       SELECT DISTINCT car_id, aspect
@@ -135,20 +132,14 @@ defmodule TeslaMate.Setups do
       SELECT d.id,
              d.car_id,
              COALESCE(NULLIF(c.name, ''), 'Car ' || c.id::text) AS car_name,
-             c.efficiency,
              d.start_date,
              d.distance,
              d.duration_min,
-             d.outside_temp_avg,
-             d.start_#{range}_range_km - d.end_#{range}_range_km AS range_km
+             d.outside_temp_avg
       FROM drives d
       JOIN cars c ON c.id = d.car_id
       WHERE d.start_date IS NOT NULL
         AND d.distance IS NOT NULL
-        AND c.efficiency IS NOT NULL
-        AND d.start_#{range}_range_km IS NOT NULL
-        AND d.end_#{range}_range_km IS NOT NULL
-        AND d.start_#{range}_range_km - d.end_#{range}_range_km >= 0.1
     ),
     tagged AS (
       SELECT b.*,
@@ -169,7 +160,7 @@ defmodule TeslaMate.Setups do
            label,
            count(*) AS drives,
            sum(distance) AS distance_km,
-           sum(range_km * efficiency) AS energy_kwh,
+           NULL::numeric AS energy_kwh,
            avg(outside_temp_avg) AS avg_outside_temp_c,
            sum(distance) / NULLIF(sum(duration_min) / 60.0, 0) AS avg_speed_kmh
     FROM tagged
@@ -215,13 +206,6 @@ defmodule TeslaMate.Setups do
   defp number(%Decimal{} = value), do: Decimal.to_float(value)
   defp number(value) when is_integer(value), do: value * 1.0
   defp number(value) when is_float(value), do: value
-
-  defp preferred_range_key do
-    case Settings.get_global_settings!().preferred_range do
-      :ideal -> "ideal"
-      _ -> "rated"
-    end
-  end
 
   @doc """
   The time zone drive dates are attributed in: the deployment's `TZ`, falling

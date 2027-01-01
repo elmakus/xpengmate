@@ -224,9 +224,8 @@ defmodule TeslaMate.SetupsTest do
 
       assert all_season.drives == 1
       assert_in_delta all_season.distance_km, 50.0, 0.001
-      # 50 km of rated range at 0.153 kWh/km.
-      assert_in_delta all_season.energy_kwh, 7.65, 0.001
-      assert_in_delta all_season.consumption_wh_km, 153.0, 0.01
+      assert is_nil(all_season.energy_kwh)
+      assert is_nil(all_season.consumption_wh_km)
       assert_in_delta all_season.avg_outside_temp_c, 20.0, 0.01
       assert_in_delta all_season.avg_speed_kmh, 50.0, 0.01
 
@@ -235,6 +234,29 @@ defmodule TeslaMate.SetupsTest do
       assert all_season.car_id == car.id
 
       assert baseline.drives == 1
+    end
+
+    test "keeps measured drive details when legacy range or efficiency is missing" do
+      car = car_fixture(%{efficiency: nil})
+      setup_fixture(car)
+
+      drive_fixture(car, %{
+        start_rated_range_km: nil,
+        end_rated_range_km: nil,
+        start_ideal_range_km: nil,
+        end_ideal_range_km: nil
+      })
+
+      assert [
+               %{
+                 drives: 1,
+                 distance_km: 50.0,
+                 avg_speed_kmh: 50.0,
+                 avg_outside_temp_c: 20.0,
+                 energy_kwh: nil,
+                 consumption_wh_km: nil
+               }
+             ] = Setups.comparison()
     end
 
     test "attributes one drive to several aspects at once" do
