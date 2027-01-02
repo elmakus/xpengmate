@@ -109,7 +109,7 @@
         "battery_heater_on": null,
         "battery_level": 80,
         "car_id": "$car",
-        "date": "2024-01-01T00:03:30.000000",
+        "date": "2024-01-01T00:24:30.000000",
         "drive_id": null,
         "driver_temp_setting": null,
         "elevation": null,
@@ -141,7 +141,7 @@
         "battery_heater_on": null,
         "battery_level": 80,
         "car_id": "$car",
-        "date": "2024-01-01T00:03:40.000000",
+        "date": "2024-01-01T00:45:40.000000",
         "drive_id": null,
         "driver_temp_setting": null,
         "elevation": null,
@@ -173,7 +173,7 @@
         "battery_heater_on": null,
         "battery_level": 80,
         "car_id": "$car",
-        "date": "2024-01-01T00:03:50.000000",
+        "date": "2024-01-01T01:06:50.000000",
         "drive_id": null,
         "driver_temp_setting": null,
         "elevation": null,
@@ -203,7 +203,7 @@
     "states": [
       {
         "car_id": "$car",
-        "end_date": "2024-01-01T00:03:50.001000",
+        "end_date": "2024-01-01T01:06:50.001000",
         "id": "state_1",
         "start_date": "2024-01-01T00:00:00.000000",
         "state": "online"
@@ -212,7 +212,7 @@
         "car_id": "$car",
         "end_date": null,
         "id": "state_2",
-        "start_date": "2024-01-01T00:03:50.001000",
+        "start_date": "2024-01-01T01:06:50.001000",
         "state": "asleep"
       }
     ],
@@ -229,9 +229,9 @@
   "logs": [
     "[info] Start / :online",
     "[info] Suspending logging",
-    "[info] Vehicle is still online. Falling asleep for: 3 min",
-    "[info] Vehicle is still online. Falling asleep for: 3 min",
-    "[info] Vehicle is still online. Falling asleep for: 3 min",
+    "[info] Vehicle is still online. Falling asleep for: 24 min",
+    "[info] Vehicle is still online. Falling asleep for: 45 min",
+    "[info] Vehicle is still online. Falling asleep for: 1 h 6 min",
     "[info] Start / :asleep"
   ],
   "mqtt": {
@@ -388,7 +388,7 @@
     "teslamate/cars/$car/since": [
       "2024-01-01T00:00:00.000000Z",
       "2024-01-01T00:03:20.000Z",
-      "2024-01-01T00:03:50.001000Z"
+      "2024-01-01T01:06:50.001000Z"
     ],
     "teslamate/cars/$car/speed": [""],
     "teslamate/cars/$car/spoiler_type": ["None"],

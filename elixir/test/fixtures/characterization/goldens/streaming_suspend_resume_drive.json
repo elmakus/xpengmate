@@ -80,7 +80,7 @@
         "distance": 0.4828030000007857,
         "duration_min": 0,
         "end_address_id": "address_1",
-        "end_date": "2024-01-01T00:00:50.000000",
+        "end_date": "2024-01-01T00:10:50.000000",
         "end_geofence_id": null,
         "end_ideal_range_km": "402.34",
         "end_km": 16094.244672,
@@ -93,7 +93,7 @@
         "power_min": 0,
         "speed_max": 80,
         "start_address_id": "address_1",
-        "start_date": "2024-01-01T00:00:30.000000",
+        "start_date": "2024-01-01T00:10:30.000000",
         "start_geofence_id": null,
         "start_ideal_range_km": "402.34",
         "start_km": 16093.761869,
@@ -173,7 +173,7 @@
         "battery_heater_on": null,
         "battery_level": 60,
         "car_id": "$car",
-        "date": "2024-01-01T00:00:30.000000",
+        "date": "2024-01-01T00:10:30.000000",
         "drive_id": "drive_1",
         "driver_temp_setting": null,
         "elevation": 50,
@@ -205,7 +205,7 @@
         "battery_heater_on": null,
         "battery_level": 60,
         "car_id": "$car",
-        "date": "2024-01-01T00:00:31.000000",
+        "date": "2024-01-01T00:10:31.000000",
         "drive_id": "drive_1",
         "driver_temp_setting": null,
         "elevation": null,
@@ -237,7 +237,7 @@
         "battery_heater_on": null,
         "battery_level": 60,
         "car_id": "$car",
-        "date": "2024-01-01T00:00:40.000000",
+        "date": "2024-01-01T00:10:40.000000",
         "drive_id": "drive_1",
         "driver_temp_setting": null,
         "elevation": 50,
@@ -269,7 +269,7 @@
         "battery_heater_on": null,
         "battery_level": 60,
         "car_id": "$car",
-        "date": "2024-01-01T00:00:50.000000",
+        "date": "2024-01-01T00:10:50.000000",
         "drive_id": "drive_1",
         "driver_temp_setting": null,
         "elevation": null,
@@ -299,7 +299,7 @@
     "states": [
       {
         "car_id": "$car",
-        "end_date": "2024-01-01T00:00:50.002000",
+        "end_date": "2024-01-01T00:10:50.002000",
         "id": "state_1",
         "start_date": "2024-01-01T00:00:00.000000",
         "state": "online"
@@ -308,7 +308,7 @@
         "car_id": "$car",
         "end_date": null,
         "id": "state_2",
-        "start_date": "2024-01-01T00:00:50.002000",
+        "start_date": "2024-01-01T00:10:50.002000",
         "state": "asleep"
       }
     ],
@@ -503,9 +503,9 @@
     "teslamate/cars/$car/since": [
       "2024-01-01T00:00:00.000000Z",
       "2024-01-01T00:00:10.000Z",
-      "2024-01-01T00:00:30.000Z",
-      "2024-01-01T00:00:50.000Z",
-      "2024-01-01T00:00:50.002000Z"
+      "2024-01-01T00:10:30.000Z",
+      "2024-01-01T00:10:50.000Z",
+      "2024-01-01T00:10:50.002000Z"
     ],
     "teslamate/cars/$car/speed": ["", "80", "0"],
     "teslamate/cars/$car/spoiler_type": ["None"],
@@ -542,7 +542,6 @@
   "polls": [
     "state",
     "0 s: vehicle_data",
-    "30 s: vehicle_data",
     "10 min: state",
     "0 s: vehicle_data",
     "15 s: vehicle_data",

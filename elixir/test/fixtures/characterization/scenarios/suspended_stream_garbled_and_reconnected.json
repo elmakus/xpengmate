@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Pins #6169: in the first minute the log says \"Falling asleep for:\" without a duration; the golden changes when that is fixed. Suspended (streaming): the stream delivers data that cannot be read, then its connection fails and is made again. A connection delivers no data, so the doubt stays: the vehicle polls as without streaming. The asleep terminal ends the suspended state.",
+  "description": "Suspended (streaming): between two polls, the stream delivers data that cannot be read, then its connection fails and is made again. A connection delivers no data, so the doubt stays: already the first poll, 10 minutes after the suspend, polls as without streaming. The asleep terminal ends the suspended state.",
   "events": [
     {
       "request": "state",
@@ -71,6 +71,7 @@
       }
     },
     {
+      "between_polls": true,
       "call": "suspend_logging"
     },
     {
@@ -123,23 +124,16 @@
       }
     },
     {
+      "between_polls": true,
       "stream_control": "garbled"
     },
     {
+      "between_polls": true,
       "stream_control": "connection_failed"
     },
     {
+      "between_polls": true,
       "stream_control": "connected"
-    },
-    {
-      "request": "state",
-      "vehicle": {
-        "display_name": "blue",
-        "id": 42,
-        "state": "online",
-        "vehicle_id": 1000,
-        "vin": "5YJ3E1EA1KF000001"
-      }
     },
     {
       "request": "state",
@@ -160,14 +154,14 @@
           "charging_state": "Disconnected",
           "est_battery_range": 230.5,
           "ideal_battery_range": 250.0,
-          "timestamp": 1704067230000,
+          "timestamp": 1704067810000,
           "usable_battery_level": 59
         },
         "climate_state": {
           "inside_temp": 18.0,
           "is_climate_on": false,
           "outside_temp": 12.5,
-          "timestamp": 1704067230000
+          "timestamp": 1704067810000
         },
         "display_name": "blue",
         "drive_state": {
@@ -177,7 +171,7 @@
           "power": 0,
           "shift_state": null,
           "speed": null,
-          "timestamp": 1704067230000
+          "timestamp": 1704067810000
         },
         "id": 42,
         "state": "online",
@@ -185,7 +179,7 @@
           "car_type": "model3",
           "exterior_color": "DeepBlue",
           "spoiler_type": "None",
-          "timestamp": 1704067230000,
+          "timestamp": 1704067810000,
           "trim_badging": "74d",
           "wheel_type": "Pinwheel18"
         },
@@ -196,7 +190,7 @@
           "locked": true,
           "odometer": 10000.0,
           "sentry_mode": false,
-          "timestamp": 1704067230000
+          "timestamp": 1704067810000
         },
         "vin": "5YJ3E1EA1KF000001"
       }

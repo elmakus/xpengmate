@@ -292,7 +292,8 @@
     "teslamate/cars/$car/shift_state": [""],
     "teslamate/cars/$car/since": [
       "2024-01-01T00:00:00.000000Z",
-      "2024-01-01T00:00:10.000Z"
+      "2024-01-01T00:00:10.000Z",
+      "2024-01-01T00:10:10.000Z"
     ],
     "teslamate/cars/$car/speed": [""],
     "teslamate/cars/$car/spoiler_type": ["None"],
@@ -322,7 +323,6 @@
   "polls": [
     "state",
     "0 s: vehicle_data",
-    "30 s: vehicle_data",
     "10 min: state",
     "30 s: vehicle_data",
     "30 s: vehicle_data",

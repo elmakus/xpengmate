@@ -1,7 +1,7 @@
 defmodule ApiMock do
   use GenServer
 
-  alias TeslaMate.Characterization.Clock
+  alias TeslaMate.Characterization.{Clock, Timers}
   alias TeslaMate.Vehicles.Vehicle
 
   defmodule State do
@@ -101,7 +101,7 @@ defmodule ApiMock do
           [%{poll | asks: poll.asks ++ [action]} | before]
 
         polls ->
-          interval = Clock.take_interval()
+          interval = Clock.start_poll()
           [%{pid: pid, interval: interval, asks: [action], served: nil} | polls]
       end
 
@@ -530,7 +530,7 @@ defmodule ApiMock do
   end
 
   defp await_call(proxy, call, state) do
-    await_proxy(proxy, "#{call} call", state, nil, :answer_fetch, fn
+    await_proxy(proxy, "#{call} call", state, nil, {:answer_fetch, :release_timers}, fn
       :ok, state, last ->
         state = record_call(state, call, :ok)
 
@@ -554,9 +554,9 @@ defmodule ApiMock do
 
   # An event between two polls is delivered once the poll before it is over: its
   # fetch task is gone, so it has sent its result, and get_state returns after
-  # the vehicle has processed it. The timers stay held until then, so the
-  # vehicle waits for the event instead of polling again. Any other answer lets
-  # them run.
+  # the vehicle has processed it. The timers stay held until the pause is over,
+  # so the vehicle waits for the event instead of polling again. Any other answer
+  # lets them run.
   defp await_pause(
          %State{events: [{:between_polls, _deliveries} | _], vehicle: vehicle} = state,
          poller
@@ -575,39 +575,70 @@ defmodule ApiMock do
     state
   end
 
-  # The event cuts the interval short that the vehicle was waiting for, so the
-  # next poll does not follow it. That poll waits in the mailbox until the event
-  # is delivered.
+  # The next poll either starts at once, because of the last event, and waits in
+  # the mailbox until that one is delivered. Or it starts when the first timer
+  # elapses.
   defp deliver_between_polls({_state, %{task: nil}}, %State{} = state) do
-    %State{events: [{:between_polls, deliveries} | events], vehicle: vehicle} = state
-    _cut_short = Clock.take_interval()
+    planned = Clock.take_interval()
+    {polls?, state} = deliver_pause(state)
+
+    if not polls?, do: elapse_next_timer(planned, state)
     :ok = Clock.release_timers()
-
-    {polls?, state} =
-      Enum.reduce(deliveries, {false, %State{state | events: events}}, fn
-        _delivery, {true, %State{}} ->
-          raise "an event between polls leads to a poll before the last one of them is " <>
-                  "delivered — the ones after it arrive during that poll, declare them " <>
-                  "without between_polls"
-
-        delivery, {false, state} ->
-          deliver_in_pause(delivery, state)
-      end)
-
-    if not polls? do
-      {vehicle_state, _data} = :sys.get_state(vehicle)
-
-      raise "the event between polls leads to no poll in #{inspect(vehicle_state)} — " <>
-              "declare it without between_polls, it then arrives during the next poll"
-    end
-
     state
   end
 
   defp deliver_between_polls(_polling, %State{}), do: raise_polls_at_once()
 
-  # Whether the vehicle polls because of the delivery, and the mock's state. A
-  # vehicle that goes down with the connection starts again and polls at once.
+  # The answer to a suspend_logging is an API event, so the events after it are
+  # an entry of their own, but the pause goes on.
+  defp deliver_pause(%State{events: [{:between_polls, [delivery | rest]} | events]} = state) do
+    events = if rest == [], do: events, else: [{:between_polls, rest} | events]
+
+    case deliver_in_pause(delivery, %State{state | events: events}) do
+      {true, %State{events: [{:between_polls, _deliveries} | _]}} ->
+        raise "an event between polls leads to a poll before the last one of them is " <>
+                "delivered — the ones after it arrive during that poll, declare them " <>
+                "without between_polls"
+
+      {false, %State{events: [{:between_polls, _deliveries} | _]} = state} ->
+        deliver_pause(state)
+
+      {polls?, %State{} = state} ->
+        {polls?, state}
+    end
+  end
+
+  # An event that plans the next poll anew replaces the planned one, any other
+  # leaves it. Should the vehicle keep the planned one next to the new one, it
+  # polls when the first of them elapses, as in production.
+  defp elapse_next_timer(planned, %State{vehicle: vehicle}) do
+    {vehicle_state, _data, timers} = Timers.snapshot(vehicle)
+    pending = Enum.count(timers, &match?({_type, :fetch}, &1))
+
+    interval =
+      case Clock.take_interval() do
+        _interval when pending == 0 ->
+          raise "no poll is planned after the events between polls — the vehicle never " <>
+                  "polls again in #{inspect(vehicle_state)}"
+
+        nil ->
+          planned
+
+        interval when pending == 1 ->
+          interval
+
+        interval ->
+          Enum.min_by([planned, interval], fn {{n, unit}, set_at} ->
+            set_at + apply(:timer, unit, [n])
+          end)
+      end
+
+    :ok = Clock.put_interval(interval)
+    :ok = Timers.elapse_fetch(vehicle)
+  end
+
+  # Whether the vehicle polls at once because of the delivery, and the mock's
+  # state. A vehicle that goes down with the connection starts again and polls.
   defp deliver_in_pause({:clock_delivery, set}, %State{} = state) do
     :ok = set.()
     {false, state}
@@ -620,33 +651,18 @@ defmodule ApiMock do
     end
   end
 
-  defp deliver_in_pause({:call_delivery, :resume_logging}, %State{vehicle: vehicle} = state) do
-    proxy = Task.async(fn -> Vehicle.resume_logging(vehicle) end)
+  defp deliver_in_pause({:call_delivery, call}, %State{vehicle: vehicle} = state) do
+    proxy = Task.async(fn -> apply(Vehicle, call, [vehicle]) end)
+    fetch = if call == :suspend_logging, do: {:answer_fetch, :hold_timers}, else: :ignore_fetch
 
-    await_proxy(proxy, "resume_logging call", state, nil, :ignore_fetch, fn
-      :ok, state, _last ->
-        state = record_call(state, :resume_logging, :ok)
-        {polls?(state), state}
+    await_proxy(proxy, "#{call} call", state, nil, fetch, fn reply, state, _last ->
+      state = record_call(state, call, reply)
+      {polls?(state), state}
     end)
   end
 
-  defp deliver_in_pause({:call_delivery, :summary}, %State{vehicle: vehicle} = state) do
-    proxy = Task.async(fn -> Vehicle.summary(vehicle) end)
-
-    await_proxy(proxy, "summary call", state, nil, :ignore_fetch, fn
-      %Vehicle.Summary{} = summary, state, _last ->
-        {false, record_call(state, :summary, summary)}
-    end)
-  end
-
-  # The timer held until the pause does not elapse any more: the vehicle polls
-  # if it has set another one or is polling already.
-  defp polls?(%State{vehicle: vehicle}) do
-    case :sys.get_state(vehicle) do
-      {_state, %{task: nil}} -> Clock.interval_set?()
-      _polling -> true
-    end
-  end
+  defp polls?(%State{vehicle: vehicle}),
+    do: not match?({_state, %{task: nil}}, :sys.get_state(vehicle))
 
   # A request that arrives while an event between polls is still to come: either
   # the poll before it asks a second time, or the vehicle has not waited before
@@ -673,19 +689,20 @@ defmodule ApiMock do
   # seam answers fetch calls (:answer_fetch): the strict fetch is part of
   # the call handler, whereas a stream delivery causes none, since the
   # parked poll is the vehicle's one fetch in flight (see deliver_stream/2).
+  # The timer the vehicle sets after the strict fetch elapses if the call
+  # arrives during a poll; between two polls, it is held until the pause is over.
   defp await_proxy(%Task{ref: ref} = proxy, label, %State{} = state, last, fetch, finish) do
     receive do
       {:"$gen_call", from, {:fetch, action, _id}}
-      when action in [:get_vehicle, :get_vehicle_with_state] and fetch == :answer_fetch ->
+      when action in [:get_vehicle, :get_vehicle_with_state] and fetch != :ignore_fetch ->
         # The vehicle's synchronous strict fetch inside the call handler —
         # answered from the queue through the regular exec path, so the serve
-        # counts like any other (index, barrier, vacuity). The timer the vehicle
-        # sets after it elapses.
-        [event | _] = state.events
+        # counts like any other (index, barrier, vacuity).
+        event = strict_answer!(state)
         result = exec(event, action)
         %State{} = state = state |> sync_stream() |> mark_served(event) |> advance_event()
 
-        :ok = Clock.release_timers()
+        if fetch == {:answer_fetch, :release_timers}, do: :ok = Clock.release_timers()
         GenServer.reply(from, result)
         await_proxy(proxy, label, state, result, fetch, finish)
 
@@ -723,6 +740,21 @@ defmodule ApiMock do
         raise "the declared #{label} did not complete within 5s"
     end
   end
+
+  @deliveries [
+    :stream_delivery,
+    :call_delivery,
+    :clock_delivery,
+    :repair_delivery,
+    :between_polls
+  ]
+
+  defp strict_answer!(%State{events: [{tag, _delivery} | _]}) when tag in @deliveries do
+    raise "a suspend_logging asks for the data while it is handled — declare the answer " <>
+            "directly after the call"
+  end
+
+  defp strict_answer!(%State{events: [answer | _]}), do: answer
 
   defp record_call(%State{calls: calls} = state, call, reply),
     do: %State{state | calls: [{call, reply} | calls]}

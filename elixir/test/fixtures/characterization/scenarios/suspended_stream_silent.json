@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Suspended (streaming): the stream sends nothing for suspend_min, 10 minutes here, so it cannot be relied on; a clock event lets them pass. The vehicle polls as without streaming until a frame arrives; so does the poll under way when it does. The asleep terminal ends the suspended state.",
+  "description": "Suspended (streaming): the stream sends nothing for suspend_min, 10 minutes here, so it cannot be relied on any more when the first poll starts; a clock event lets them pass. The vehicle polls as without streaming until a frame arrives; so does the poll under way when it does. The asleep terminal ends the suspended state.",
   "events": [
     {
       "request": "state",
@@ -71,6 +71,7 @@
       }
     },
     {
+      "between_polls": true,
       "call": "suspend_logging"
     },
     {
@@ -123,17 +124,8 @@
       }
     },
     {
+      "between_polls": true,
       "clock": 1704067801000
-    },
-    {
-      "request": "state",
-      "vehicle": {
-        "display_name": "blue",
-        "id": 42,
-        "state": "online",
-        "vehicle_id": 1000,
-        "vin": "5YJ3E1EA1KF000001"
-      }
     },
     {
       "request": "state",

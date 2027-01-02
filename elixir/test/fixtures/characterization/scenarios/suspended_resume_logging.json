@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Suspended (streaming): logging is suspended through the declared suspend_logging call, then the user resumes logging while a poll is running, the exception (see suspended_resume_logging_between_polls). A resume_logging call while suspended hits the branch 'Resuming logging': the machine returns to the previous state (online), broadcasts the summary and schedules a poll 1 s later. The answer to the running poll, which only asked for the state, arrives first and replaces that second with the 30 s after which the vehicle asks for the data. Pin: state topic offline, online, suspended, online; calls suspend_logging ok and resume_logging ok; two positions (start and suspend); the resumed since is the clock value, as a user command carries no payload.",
+  "description": "Suspended (streaming): logging is suspended through the declared suspend_logging call, then the user resumes logging while the poll 10 minutes later is running, the exception (see suspended_resume_logging_between_polls). A resume_logging call while suspended hits the branch 'Resuming logging': the machine returns to the previous state (online), broadcasts the summary and schedules a poll 1 s later. The answer to the running poll, which only asked for the state, arrives first and replaces that second with the 30 s after which the vehicle asks for the data. Pin: state topic offline, online, suspended, online; calls suspend_logging ok and resume_logging ok; two positions (start and suspend); the resumed since is the clock value, as a user command carries no payload.",
   "events": [
     {
       "request": "state",
@@ -71,6 +71,7 @@
       }
     },
     {
+      "between_polls": true,
       "call": "suspend_logging"
     },
     {
@@ -123,6 +124,10 @@
       }
     },
     {
+      "between_polls": true,
+      "clock": 1704067810000
+    },
+    {
       "call": "resume_logging"
     },
     {
@@ -140,14 +145,14 @@
           "charging_state": "Disconnected",
           "est_battery_range": 230.5,
           "ideal_battery_range": 250.0,
-          "timestamp": 1704067230000,
+          "timestamp": 1704067830000,
           "usable_battery_level": 79
         },
         "climate_state": {
           "inside_temp": 18.0,
           "is_climate_on": false,
           "outside_temp": 12.5,
-          "timestamp": 1704067230000
+          "timestamp": 1704067830000
         },
         "display_name": "blue",
         "drive_state": {
@@ -157,7 +162,7 @@
           "power": 0,
           "shift_state": null,
           "speed": null,
-          "timestamp": 1704067230000
+          "timestamp": 1704067830000
         },
         "id": 42,
         "state": "online",
@@ -165,7 +170,7 @@
           "car_type": "model3",
           "exterior_color": "DeepBlue",
           "spoiler_type": "None",
-          "timestamp": 1704067230000,
+          "timestamp": 1704067830000,
           "trim_badging": "74d",
           "wheel_type": "Pinwheel18"
         },
@@ -176,7 +181,7 @@
           "locked": true,
           "odometer": 10000.0,
           "sentry_mode": false,
-          "timestamp": 1704067230000
+          "timestamp": 1704067830000
         },
         "vin": "5YJ3E1EA1KF000001"
       }
@@ -189,14 +194,14 @@
           "charging_state": "Disconnected",
           "est_battery_range": 230.5,
           "ideal_battery_range": 250.0,
-          "timestamp": 1704067240000,
+          "timestamp": 1704067840000,
           "usable_battery_level": 79
         },
         "climate_state": {
           "inside_temp": 18.0,
           "is_climate_on": false,
           "outside_temp": 12.5,
-          "timestamp": 1704067240000
+          "timestamp": 1704067840000
         },
         "display_name": "blue",
         "drive_state": {
@@ -206,7 +211,7 @@
           "power": 0,
           "shift_state": null,
           "speed": null,
-          "timestamp": 1704067240000
+          "timestamp": 1704067840000
         },
         "id": 42,
         "state": "online",
@@ -214,7 +219,7 @@
           "car_type": "model3",
           "exterior_color": "DeepBlue",
           "spoiler_type": "None",
-          "timestamp": 1704067240000,
+          "timestamp": 1704067840000,
           "trim_badging": "74d",
           "wheel_type": "Pinwheel18"
         },
@@ -225,7 +230,7 @@
           "locked": true,
           "odometer": 10000.0,
           "sentry_mode": false,
-          "timestamp": 1704067240000
+          "timestamp": 1704067840000
         },
         "vin": "5YJ3E1EA1KF000001"
       }

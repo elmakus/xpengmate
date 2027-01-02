@@ -17,12 +17,15 @@ defmodule TeslaMate.Characterization.Clock do
   The collapsed intervals run on wall-clock time, and so does an answer of the
   API mock. Which of the two comes first is up to the scenario, not to the load
   of the machine: a timer set while the timers are held (`hold_timers/0`) does
-  not elapse. An interval of zero is no waiting time and elapses at once.
+  not elapse, but it is pending, as in production. An interval of zero is no
+  waiting time and elapses at once.
   """
 
   @behaviour TeslaMate.Vehicles.Vehicle.Clock
 
   @table :characterization_clock
+  # Longer than any replay. With :infinity, no timer would be pending.
+  @held :timer.hours(1)
   # Scenarios without any payload timestamp (asleep/offline only) start here.
   @epoch 1_704_067_200_000
 
@@ -34,13 +37,19 @@ defmodule TeslaMate.Characterization.Clock do
       :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
     end
 
-    :ets.insert(@table, now: initial_ms, interval: nil, timers_held?: false)
+    :ets.insert(@table,
+      now: initial_ms,
+      interval: nil,
+      interval_end: initial_ms,
+      timers_held?: false
+    )
+
     :ok
   end
 
   @doc """
-  The interval set last, `"15 s"` or `"10 min"`, or nil if none was set since
-  the last call.
+  The interval set last and the replay time at which it was set, such as
+  `{{10, :minutes}, 1704067210000}`, or nil if none was set since the last call.
   """
   def take_interval do
     [{:interval, interval}] = :ets.lookup(@table, :interval)
@@ -48,10 +57,31 @@ defmodule TeslaMate.Characterization.Clock do
     interval
   end
 
-  @doc "Whether the vehicle has set an interval since the last `take_interval/0`."
-  def interval_set? do
-    [{:interval, interval}] = :ets.lookup(@table, :interval)
-    interval != nil
+  @doc "Sets the interval that leads to the next poll."
+  def put_interval({{_n, _unit}, _set_at} = interval) do
+    :ets.insert(@table, {:interval, interval})
+    :ok
+  end
+
+  @doc "Takes the interval that led to the poll that starts now: it is over."
+  def start_poll do
+    interval = take_interval()
+
+    with {{n, :minutes}, set_at} <- interval do
+      :ets.insert(@table, {:interval_end, set_at + :timer.minutes(n)})
+    end
+
+    interval
+  end
+
+  @doc """
+  The end of the last interval of minutes that led to a poll if `ms`, the next
+  time of the scenario, lies before it, otherwise nil. A time the replay has
+  already reached is no next one, but that of stale data.
+  """
+  def interval_end_after(ms) do
+    [{:interval_end, interval_end}] = :ets.lookup(@table, :interval_end)
+    if ms > now_ms() and ms < interval_end, do: interval_end
   end
 
   @doc "From now on, a timer the vehicle sets does not elapse."
@@ -119,7 +149,7 @@ defmodule TeslaMate.Characterization.Clock do
 
   @impl true
   def fetch_timeout(n, unit) do
-    :ets.insert(@table, {:interval, "#{n} #{Map.fetch!(%{seconds: "s", minutes: "min"}, unit)}"})
-    if n > 0 and timers_held?(), do: :infinity, else: round(n)
+    :ok = put_interval({{n, unit}, now_ms()})
+    if n > 0 and timers_held?(), do: @held, else: round(n)
   end
 end

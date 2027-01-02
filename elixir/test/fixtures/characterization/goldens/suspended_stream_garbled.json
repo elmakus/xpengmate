@@ -112,7 +112,7 @@
     "states": [
       {
         "car_id": "$car",
-        "end_date": "2024-01-01T00:00:40.001000",
+        "end_date": "2024-01-01T00:10:25.001000",
         "id": "state_1",
         "start_date": "2024-01-01T00:00:00.000000",
         "state": "online"
@@ -121,7 +121,7 @@
         "car_id": "$car",
         "end_date": null,
         "id": "state_2",
-        "start_date": "2024-01-01T00:00:40.001000",
+        "start_date": "2024-01-01T00:10:25.001000",
         "state": "asleep"
       }
     ],
@@ -141,7 +141,7 @@
       "stream": "connect"
     },
     {
-      "after_serve": 9,
+      "after_serve": 8,
       "stream": "disconnect"
     }
   ],
@@ -153,8 +153,8 @@
     "[info] Start / :online",
     "[info] Suspending logging [Triggered manually]",
     "[info] Stream is blind (garbled), not relying on it",
-    "[info] Vehicle is still online. Falling asleep for:",
-    "[info] Vehicle is still online. Falling asleep for:",
+    "[info] Vehicle is still online. Falling asleep for: 10 min",
+    "[info] Vehicle is still online. Falling asleep for: 10 min",
     "[info] Stream disconnecting ...",
     "[info] Start / :asleep"
   ],
@@ -305,7 +305,7 @@
     "teslamate/cars/$car/since": [
       "2024-01-01T00:00:00.000000Z",
       "2024-01-01T00:00:10.000Z",
-      "2024-01-01T00:00:40.001000Z"
+      "2024-01-01T00:10:25.001000Z"
     ],
     "teslamate/cars/$car/speed": [""],
     "teslamate/cars/$car/spoiler_type": ["None"],
@@ -335,9 +335,7 @@
   "polls": [
     "state",
     "0 s: vehicle_data",
-    "30 s: vehicle_data",
-    "10 min: state",
-    "30 s: state, vehicle_data",
+    "10 min: state, vehicle_data",
     "15 s: state, vehicle_data",
     "15 s: state",
     "10 s: state"

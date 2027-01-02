@@ -173,7 +173,7 @@
       "stream": "connect"
     },
     {
-      "after_serve": 11,
+      "after_serve": 10,
       "stream": "disconnect"
     }
   ],
@@ -369,9 +369,7 @@
   "polls": [
     "state",
     "0 s: vehicle_data",
-    "30 s: vehicle_data",
-    "10 min: state",
-    "30 s: state, vehicle_data",
+    "10 min: state, vehicle_data",
     "15 s: state, vehicle_data",
     "10 min: state",
     "30 s: state",

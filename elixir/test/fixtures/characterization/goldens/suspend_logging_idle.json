@@ -329,11 +329,5 @@
     "teslamate/cars/$car/wheel_type": ["Pinwheel18"],
     "teslamate/cars/$car/windows_open": [""]
   },
-  "polls": [
-    "state",
-    "0 s: vehicle_data",
-    "30 s: vehicle_data",
-    "10 min: state",
-    "10 s: state"
-  ]
+  "polls": ["state", "0 s: vehicle_data", "10 min: state", "10 s: state"]
 }

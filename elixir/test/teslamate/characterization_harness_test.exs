@@ -105,7 +105,14 @@ defmodule TeslaMate.CharacterizationHarnessTest do
       end
     end
 
-    test "it follows a suspend_logging only after a further poll" do
+    test "it follows the answer to a suspend_logging between polls: the pause goes on" do
+      suspend = {:between_polls, [{:call_delivery, :suspend_logging}]}
+      events = [{:ok, :a}, suspend, {:ok, :b}, @between_polls, {:ok, :c}]
+
+      assert Characterization.check_between_polls!(events) == :ok
+    end
+
+    test "it follows a suspend_logging during a poll only after a further poll" do
       for call <- [:suspend_logging, {:suspend_logging, {:error, :timeout}}] do
         suspended = [{:ok, :a}, {:call_delivery, call}, {:ok, :b}]
 

@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Suspended (streaming): the stream delivers data that cannot be read and then a valid frame, which ends the doubt: the polls rely on the stream again. The asleep terminal ends the suspended state.",
+  "description": "Suspended (streaming): between two polls, the stream delivers data that cannot be read and then a valid frame, which ends the doubt: the polls rely on the stream again. The asleep terminal ends the suspended state.",
   "events": [
     {
       "request": "state",
@@ -71,6 +71,7 @@
       }
     },
     {
+      "between_polls": true,
       "call": "suspend_logging"
     },
     {
@@ -123,9 +124,11 @@
       }
     },
     {
+      "between_polls": true,
       "stream_control": "garbled"
     },
     {
+      "between_polls": true,
       "stream": "1704067220000,,10000,60,30,120,52.514521,13.350144,0,,180,200,300"
     },
     {

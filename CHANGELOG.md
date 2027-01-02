@@ -2,7 +2,7 @@
 
 ## [unreleased]
 
-Under the hood, the Rust rewrite now has its safety net. 1,073 contract cases and 306 replayed scenarios pin what TeslaMate does today: what it asks Tesla and when, your drives, charges and their costs, MQTT, the import, every log message and every text on its pages.
+Under the hood, the Rust rewrite now has its safety net. 1,073 contract cases and 325 replayed scenarios pin what TeslaMate does today: what it asks Tesla and when, your drives, charges and their costs, MQTT, the import, every log message and every text on its pages.
 They are plain JSON, so the Elixir code and the Rust port are checked against the same cases, and the port only takes over once it does the same (#6163).
 
 Writing them uncovered 32 bugs, which we will fix over the coming releases ([full list](https://github.com/teslamate-org/teslamate/pull/6163)). Most need an unusual setting or an unusual answer from Tesla.
@@ -54,6 +54,7 @@ Writing them uncovered 32 bugs, which we will fix over the coming releases ([ful
 - build(deps): bump rand from 0.10.3 to 0.10.5 in /rust (#6201)
 - build(deps): bump thiserror from 2.0.21 to 2.0.24 in /rust (#6202)
 - build(deps): bump webpki-roots from 1.0.10 to 1.0.12 in /rust (#6203)
+- test(characterization): replay a user suspending logging and a stream that fails while the car falls asleep between two polls, where both usually happen, so that the Rust port is checked against it: the planned poll is dropped, and already the first poll after 10 minutes no longer relies on the stream (#6208 - @JakobLichterfeld)
 
 #### Dashboards
 

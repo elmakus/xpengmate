@@ -125,7 +125,7 @@
     "states": [
       {
         "car_id": "$car",
-        "end_date": "2024-01-01T00:00:20.001000",
+        "end_date": "2024-01-01T00:10:20.001000",
         "id": "state_1",
         "start_date": "2024-01-01T00:00:00.000000",
         "state": "online"
@@ -134,7 +134,7 @@
         "car_id": "$car",
         "end_date": null,
         "id": "state_2",
-        "start_date": "2024-01-01T00:00:20.001000",
+        "start_date": "2024-01-01T00:10:20.001000",
         "state": "asleep"
       }
     ],
@@ -320,7 +320,7 @@
     "teslamate/cars/$car/since": [
       "2024-01-01T00:00:00.000000Z",
       "2024-01-01T00:00:10.000Z",
-      "2024-01-01T00:00:20.001000Z"
+      "2024-01-01T00:10:20.001000Z"
     ],
     "teslamate/cars/$car/speed": [""],
     "teslamate/cars/$car/spoiler_type": ["None"],
@@ -347,11 +347,5 @@
     "teslamate/cars/$car/wheel_type": ["Pinwheel18"],
     "teslamate/cars/$car/windows_open": [""]
   },
-  "polls": [
-    "state",
-    "0 s: vehicle_data",
-    "30 s: vehicle_data",
-    "10 min: state",
-    "10 s: state"
-  ]
+  "polls": ["state", "0 s: vehicle_data", "10 min: state", "10 s: state"]
 }

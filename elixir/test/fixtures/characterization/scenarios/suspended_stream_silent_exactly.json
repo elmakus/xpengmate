@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "A suspended car whose stream is silent for exactly suspend_min, 10 minutes here: the stream cannot be relied on any more (twin of suspended_stream_silent_not_yet).",
+  "description": "A suspended car whose stream is silent for exactly suspend_min, 10 minutes here, when the first poll starts: the stream cannot be relied on any more (twin of suspended_stream_silent_not_yet).",
   "events": [
     {
       "request": "state",
@@ -71,6 +71,7 @@
       }
     },
     {
+      "between_polls": true,
       "call": "suspend_logging"
     },
     {
@@ -123,17 +124,8 @@
       }
     },
     {
+      "between_polls": true,
       "clock": 1704067800000
-    },
-    {
-      "request": "state",
-      "vehicle": {
-        "display_name": "blue",
-        "id": 42,
-        "state": "online",
-        "vehicle_id": 1000,
-        "vin": "5YJ3E1EA1KF000001"
-      }
     },
     {
       "request": "state",

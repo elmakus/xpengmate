@@ -335,7 +335,6 @@
   "polls": [
     "state",
     "0 s: vehicle_data",
-    "30 s: vehicle_data",
     "10 min: state",
     "30 s: state",
     "30 s: state",

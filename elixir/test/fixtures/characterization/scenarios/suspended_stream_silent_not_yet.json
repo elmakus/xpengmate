@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "A suspended car whose stream is silent for a second less than suspend_min, 10 minutes here: the stream still counts, so only the state is asked for (twin of suspended_stream_silent_exactly).",
+  "description": "A suspended car whose stream is silent for a second less than suspend_min, 10 minutes here, when the first poll starts: the stream still counts, so only the state is asked for (twin of suspended_stream_silent_exactly).",
   "events": [
     {
       "request": "state",
@@ -71,6 +71,7 @@
       }
     },
     {
+      "between_polls": true,
       "call": "suspend_logging"
     },
     {
@@ -123,6 +124,7 @@
       }
     },
     {
+      "between_polls": true,
       "clock": 1704067799000
     },
     {

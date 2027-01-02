@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Manual suspend whose strict fetch fails: after the declared suspend_logging call, the strict fetch returns a generic error (timeout); fetch_strict passes the error through and the call handler replies with it, keeping state and data \u2014 pinned in the calls section as {error: timeout}, next to suspend_logging_incomplete_data which pins the gateway_error branch. The parked poll then serves a plain online payload; the state rows stay one open online row. No await: nothing is written after the call, and the online terminal stays online without writing.",
+  "description": "Manual suspend whose strict fetch fails: after the declared suspend_logging call, the strict fetch returns a generic error (timeout); fetch_strict passes the error through and the call handler replies with it, keeping state and data — pinned in the calls section as {error: timeout}, next to suspend_logging_incomplete_data which pins the gateway_error branch. The planned poll stays and gets a plain online payload; the state rows stay one open online row. No await: nothing is written after the call, and the online terminal stays online without writing.",
   "events": [
     {
       "snapshot": true,
@@ -60,6 +60,7 @@
       }
     },
     {
+      "between_polls": true,
       "call": "suspend_logging"
     },
     {

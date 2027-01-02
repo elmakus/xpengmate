@@ -1,0 +1,33 @@
+{
+  "car": {
+    "efficiency": 0.153,
+    "eid": 42,
+    "model": "3",
+    "name": "blue",
+    "vid": 1000,
+    "vin": "5YJ3E1EA1KF000001"
+  },
+  "description": "A suspend_logging call on an offline vehicle during a poll, the exception: it is answered :ok without a request, and the running poll stays the vehicle's, so its answer counts (see suspend_logging_offline for the usual case).",
+  "events": [
+    {
+      "vehicle": {
+        "display_name": "blue",
+        "state": "offline"
+      }
+    },
+    {
+      "call": "suspend_logging"
+    },
+    {
+      "vehicle": {
+        "display_name": "blue",
+        "state": "offline"
+      }
+    }
+  ],
+  "settings": {
+    "suspend_after_idle_min": 100000,
+    "suspend_min": 100000,
+    "use_streaming_api": true
+  }
+}

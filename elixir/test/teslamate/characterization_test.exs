@@ -558,8 +558,8 @@ defmodule TeslaMate.CharacterizationTest do
         %{"call" => "suspend_logging"},
         park_event(t0 + 10_000),
         %{"call" => "resume_logging"},
-        snapshot.(t0 + 20_000),
-        park_event(t0 + 30_000)
+        snapshot.(t0 + 620_000),
+        park_event(t0 + 630_000)
       ])
       |> Map.update!(
         "settings",
@@ -603,8 +603,8 @@ defmodule TeslaMate.CharacterizationTest do
     assert Clock.fetch_timeout(1, :seconds) == 1
 
     :ok = Clock.hold_timers()
-    assert Clock.fetch_timeout(1, :seconds) == :infinity
-    assert Clock.take_interval() == "1 s"
+    assert Clock.fetch_timeout(1, :seconds) == :timer.hours(1)
+    assert Clock.take_interval() == {{1, :seconds}, 1_704_067_200_000}
     assert Clock.fetch_timeout(0, :seconds) == 0
 
     :ok = Clock.release_timers()
@@ -625,7 +625,8 @@ defmodule TeslaMate.CharacterizationTest do
     api = start_supervised!({ApiMock, events: [answer], pid: self(), vehicle: :no_vehicle})
 
     assert {:ok, %TeslaApi.Vehicle{state: "asleep"}} = ApiMock.get_vehicle(api, 42)
-    assert_received {:while_polling, :infinity}
+    assert_received {:while_polling, timeout}
+    assert timeout == :timer.hours(1)
     assert Clock.fetch_timeout(1, :seconds) == 1
   end
 
@@ -685,23 +686,141 @@ defmodule TeslaMate.CharacterizationTest do
       do: {:reply, :ok, {state, %{data | task: task}}}
   end
 
-  for {name, delivery} <- [
-        {"call", {:call_delivery, :resume_logging}},
-        {"frame", {:stream_delivery, {:frame, "1704067200000,,,,,,,,,,,,", :time}}}
-      ] do
-    @tag :capture_log
-    test "a #{name} between polls that leads to no poll fails with the state" do
-      :ok = Clock.reset(1_704_067_200_000)
-      start_supervised!({OnlineVehicle, {:idle_vehicle, nil}})
-      delivery = {:between_polls, [unquote(Macro.escape(delivery))]}
-      {api, down} = start_monitored_api(:idle_vehicle, [@online, delivery])
-      {:ok, _stub} = ApiMock.stream(api, 1000, fn _data -> :ok end)
+  # Suspended at t0 + 10 s, the vehicle polls 10 minutes later.
+  @suspended_at 1_704_067_210_000
+  @interval_end @suspended_at + :timer.minutes(10)
 
-      assert @online = Task.await(Task.async(fn -> ApiMock.get_vehicle(api, 42) end))
+  for {name, next} <- [{"an answer", :answer}, {"a stream frame", :frame}, {"a clock", :clock}] do
+    @tag :tmp_dir
+    test "#{name} before the end of an interval of minutes raises", %{tmp_dir: tmp} do
+      scenario = interval_scenario(unquote(next), @interval_end - 1)
 
-      assert_receive {:DOWN, ^down, :process, ^api, {%RuntimeError{message: message}, _}}
-      assert message =~ "the event between polls leads to no poll in :online"
+      assert_raise RuntimeError, ~r/only ends at 2024-01-01 00:10:10.000Z/, fn ->
+        Characterization.record_pair(tmp_pair(tmp, "interval", scenario))
+      end
     end
+
+    @tag :tmp_dir
+    test "#{name} at the end of an interval of minutes does not raise", %{tmp_dir: tmp} do
+      scenario = interval_scenario(unquote(next), @interval_end)
+      assert Characterization.record_pair(tmp_pair(tmp, "interval", scenario)) == :ok
+    end
+  end
+
+  # Only a vehicle that does not rely on the stream asks that poll for the data.
+  # The other two follow an answer without a time.
+  defp interval_scenario(next, ms) do
+    events =
+      case next do
+        :answer ->
+          [
+            %{"stream_control" => "garbled", "between_polls" => true},
+            state_event("online"),
+            park_event(ms)
+          ]
+
+        :frame ->
+          frame = "#{ms},,10000,80,30,120,52.514521,13.350144,0,,240,230,120"
+          [state_event("online"), %{"stream" => frame}]
+
+        :clock ->
+          [state_event("online"), %{"clock" => ms}]
+      end
+
+    base_scenario(
+      "interval probe",
+      start_events(@suspended_at - 10_000) ++
+        [
+          %{"call" => "suspend_logging", "between_polls" => true},
+          park_event(@suspended_at)
+        ] ++ events ++ [%{"vehicle" => %{"state" => "asleep"}}]
+    )
+  end
+
+  defmodule WaitingVehicle do
+    @moduledoc "An online vehicle that waits for its next poll, and what a call makes of it."
+    use GenStateMachine
+
+    alias TeslaMate.Log.Car
+    alias TeslaMate.Settings.CarSettings
+    alias TeslaMate.Vehicles.Vehicle
+
+    def start_link(opts) do
+      data = %Vehicle.Data{
+        car: %Car{id: 42, eid: 42, settings: %CarSettings{use_streaming_api: false}},
+        deps: %{api: {ApiMock, opts[:api]}, pubsub: Phoenix.PubSub, clock: Clock}
+      }
+
+      GenStateMachine.start_link(__MODULE__, {data, opts[:on_call]}, name: opts[:name])
+    end
+
+    @impl true
+    def init({data, on_call}) do
+      Process.put(:on_call, on_call)
+      {:ok, :online, data}
+    end
+
+    @impl true
+    def handle_event({:call, from}, :poll_answered, _state, _data),
+      do: {:keep_state_and_data, [{:reply, from, :ok}, plan(:state_timeout, 30, :seconds)]}
+
+    def handle_event({:call, from}, :resume_logging, _state, _data),
+      do: {:keep_state_and_data, [{:reply, from, :ok} | on_call(Process.get(:on_call))]}
+
+    def handle_event({:call, from}, :suspend_logging, _state, %{deps: %{api: {ApiMock, api}}}),
+      do: {:keep_state_and_data, {:reply, from, ApiMock.get_vehicle_with_state(api, 42)}}
+
+    def handle_event(:info, _fetch_result, _state, _data), do: :keep_state_and_data
+
+    defp on_call(:leaves_it), do: []
+    defp on_call(:replaces_it), do: [plan(:state_timeout, 10, :minutes)]
+    defp on_call(:adds_a_later_one), do: [plan({:timeout, :other}, 10, :minutes)]
+    defp on_call(:adds_an_earlier_one), do: [plan({:timeout, :other}, 1, :seconds)]
+    defp on_call(:cancels_it), do: [{:state_timeout, :cancel}]
+
+    defp plan(type, n, unit), do: {type, Clock.fetch_timeout(n, unit), :fetch}
+  end
+
+  for {name, on_call, interval} <- [
+        {"leaves the planned poll", :leaves_it, {30, :seconds}},
+        {"replaces the planned poll", :replaces_it, {10, :minutes}},
+        {"plans a later poll but keeps the planned one", :adds_a_later_one, {30, :seconds}},
+        {"plans an earlier poll but keeps the planned one", :adds_an_earlier_one, {1, :seconds}}
+      ] do
+    test "an event between polls #{name}: the vehicle polls when the first timer elapses" do
+      test_pid = self()
+
+      next_poll = fn ->
+        send(test_pid, :next_poll)
+        {:ok, %TeslaApi.Vehicle{state: "asleep"}}
+      end
+
+      {api, _down} = start_waiting_vehicle(unquote(on_call), [next_poll])
+
+      assert_receive :next_poll
+
+      assert [%{interval: nil}, %{interval: {unquote(Macro.escape(interval)), _set_at}}] =
+               ApiMock.polls(api)
+    end
+  end
+
+  @tag :capture_log
+  test "an event between polls after which no poll is planned fails with the state" do
+    {api, down} = start_waiting_vehicle(:cancels_it, [@online])
+
+    assert_receive {:DOWN, ^down, :process, ^api, {%RuntimeError{message: message}, _stacktrace}}
+    assert message =~ "the vehicle never polls again in :online"
+  end
+
+  @tag :capture_log
+  test "an event declared before the answer to a suspend_logging fails" do
+    suspend =
+      {:between_polls, [{:call_delivery, :suspend_logging}, {:stream_delivery, :inactive}]}
+
+    {_api, down} = start_waiting_vehicle(:leaves_it, [@online], suspend)
+
+    assert_receive {:DOWN, ^down, :process, _api, {%RuntimeError{message: message}, _stacktrace}}
+    assert message =~ "declare the answer directly after the call"
   end
 
   @tag :capture_log
@@ -759,15 +878,17 @@ defmodule TeslaMate.CharacterizationTest do
   end
 
   for {name, event} <- [
-        {"a suspend_logging call", %{"call" => "suspend_logging"}},
+        {"a settings change", %{"call" => %{"update_car_settings" => %{"suspend_min" => 10}}}},
         {"a running_poll",
          %{"call" => "resume_logging", "running_poll" => %{"error" => "timeout"}}},
+        {"a suspend_logging call with a running_poll",
+         %{"call" => "suspend_logging", "running_poll" => %{"error" => "timeout"}}},
         {"a vehicle", %{"vehicle" => %{"state" => "asleep"}}},
         {"a snapshot", %{"snapshot" => true, "vehicle" => %{"state" => "asleep"}}},
         {"an error", %{"error" => "timeout"}},
         {"a repair", %{"repair" => "elevation"}},
         {"a stream frame and a request", %{"stream" => "1704067200000", "request" => "state"}},
-        {"a clock", %{"clock" => 1_704_067_200_000}}
+        {"a clock without a time", %{"clock" => "1704067200000"}}
       ] do
     @tag :tmp_dir
     test "between_polls next to #{name} raises", %{tmp_dir: tmp} do
@@ -781,7 +902,7 @@ defmodule TeslaMate.CharacterizationTest do
         ])
 
       assert_raise ArgumentError,
-                   ~r/"between_polls" is true next to a stream event, a resume/,
+                   ~r/"between_polls" is true next to a stream event, a clock event/,
                    fn ->
                      Characterization.record_pair(tmp_pair(tmp, "between_polls_key", scenario))
                    end
@@ -896,6 +1017,25 @@ defmodule TeslaMate.CharacterizationTest do
       golden_exists?: false,
       selftest?: false
     }
+  end
+
+  # The vehicle sets the timer of its next poll before the one that is answered
+  # is over.
+  defp start_waiting_vehicle(on_call, later_events, pause \\ @between_polls) do
+    :ok = Clock.reset(1_704_067_200_000)
+    events = [@online, pause | later_events]
+    {api, down} = start_monitored_api(:waiting_vehicle, events)
+    opts = [name: :waiting_vehicle, api: api, on_call: on_call]
+    start_supervised!(%{id: WaitingVehicle, start: {WaitingVehicle, :start_link, [opts]}})
+
+    Task.await(
+      Task.async(fn ->
+        assert @online = ApiMock.get_vehicle(api, 42)
+        :ok = GenStateMachine.call(:waiting_vehicle, :poll_answered)
+      end)
+    )
+
+    {api, down}
   end
 
   defp start_monitored_api(vehicle, events) do

@@ -169,14 +169,14 @@
           "charging_state": "Disconnected",
           "est_battery_range": 230.5,
           "ideal_battery_range": 250.0,
-          "timestamp": 1704067410000,
+          "timestamp": 1704068670000,
           "usable_battery_level": 79
         },
         "climate_state": {
           "inside_temp": 18.0,
           "is_climate_on": false,
           "outside_temp": 10.7,
-          "timestamp": 1704067410000
+          "timestamp": 1704068670000
         },
         "display_name": "blue",
         "drive_state": {
@@ -186,7 +186,7 @@
           "power": 0,
           "shift_state": null,
           "speed": null,
-          "timestamp": 1704067410000
+          "timestamp": 1704068670000
         },
         "id": 42,
         "state": "online",
@@ -194,7 +194,7 @@
           "car_type": "model3",
           "exterior_color": "DeepBlue",
           "spoiler_type": "None",
-          "timestamp": 1704067410000,
+          "timestamp": 1704068670000,
           "trim_badging": "74d",
           "wheel_type": "Pinwheel18"
         },
@@ -205,7 +205,7 @@
           "locked": true,
           "odometer": 10000.0,
           "sentry_mode": false,
-          "timestamp": 1704067410000
+          "timestamp": 1704068670000
         },
         "vin": "5YJ3E1EA1KF000001"
       }
@@ -219,14 +219,14 @@
           "charging_state": "Disconnected",
           "est_battery_range": 230.5,
           "ideal_battery_range": 250.0,
-          "timestamp": 1704067420000,
+          "timestamp": 1704069940000,
           "usable_battery_level": 79
         },
         "climate_state": {
           "inside_temp": 18.0,
           "is_climate_on": false,
           "outside_temp": 10.8,
-          "timestamp": 1704067420000
+          "timestamp": 1704069940000
         },
         "display_name": "blue",
         "drive_state": {
@@ -236,7 +236,7 @@
           "power": 0,
           "shift_state": null,
           "speed": null,
-          "timestamp": 1704067420000
+          "timestamp": 1704069940000
         },
         "id": 42,
         "state": "online",
@@ -244,7 +244,7 @@
           "car_type": "model3",
           "exterior_color": "DeepBlue",
           "spoiler_type": "None",
-          "timestamp": 1704067420000,
+          "timestamp": 1704069940000,
           "trim_badging": "74d",
           "wheel_type": "Pinwheel18"
         },
@@ -255,7 +255,7 @@
           "locked": true,
           "odometer": 10000.0,
           "sentry_mode": false,
-          "timestamp": 1704067420000
+          "timestamp": 1704069940000
         },
         "vin": "5YJ3E1EA1KF000001"
       }
@@ -269,14 +269,14 @@
           "charging_state": "Disconnected",
           "est_battery_range": 230.5,
           "ideal_battery_range": 250.0,
-          "timestamp": 1704067430000,
+          "timestamp": 1704071210000,
           "usable_battery_level": 79
         },
         "climate_state": {
           "inside_temp": 18.0,
           "is_climate_on": false,
           "outside_temp": 10.9,
-          "timestamp": 1704067430000
+          "timestamp": 1704071210000
         },
         "display_name": "blue",
         "drive_state": {
@@ -286,7 +286,7 @@
           "power": 0,
           "shift_state": null,
           "speed": null,
-          "timestamp": 1704067430000
+          "timestamp": 1704071210000
         },
         "id": 42,
         "state": "online",
@@ -294,7 +294,7 @@
           "car_type": "model3",
           "exterior_color": "DeepBlue",
           "spoiler_type": "None",
-          "timestamp": 1704067430000,
+          "timestamp": 1704071210000,
           "trim_badging": "74d",
           "wheel_type": "Pinwheel18"
         },
@@ -305,7 +305,7 @@
           "locked": true,
           "odometer": 10000.0,
           "sentry_mode": false,
-          "timestamp": 1704067430000
+          "timestamp": 1704071210000
         },
         "vin": "5YJ3E1EA1KF000001"
       }

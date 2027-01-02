@@ -172,14 +172,14 @@
           "charging_state": "Disconnected",
           "est_battery_range": 230.5,
           "ideal_battery_range": 250.0,
-          "timestamp": 1704068170000,
+          "timestamp": 1704068770000,
           "usable_battery_level": 79
         },
         "climate_state": {
           "inside_temp": 18.0,
           "is_climate_on": false,
           "outside_temp": 12.5,
-          "timestamp": 1704068170000
+          "timestamp": 1704068770000
         },
         "display_name": "blue",
         "drive_state": {
@@ -189,7 +189,7 @@
           "power": 0,
           "shift_state": null,
           "speed": null,
-          "timestamp": 1704068170000
+          "timestamp": 1704068770000
         },
         "id": 42,
         "state": "online",
@@ -197,7 +197,7 @@
           "car_type": "model3",
           "exterior_color": "DeepBlue",
           "spoiler_type": "None",
-          "timestamp": 1704068170000,
+          "timestamp": 1704068770000,
           "trim_badging": "74d",
           "wheel_type": "Pinwheel18"
         },
@@ -209,7 +209,7 @@
           "odometer": 10000.0,
           "sentry_mode": false,
           "service_mode": false,
-          "timestamp": 1704068170000
+          "timestamp": 1704068770000
         },
         "vin": "5YJ3E1EA1KF000001"
       }

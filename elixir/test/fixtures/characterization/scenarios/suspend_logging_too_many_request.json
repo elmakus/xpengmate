@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Manual suspend whose strict fetch is rate-limited: twin of suspend_logging_api_error with too_many_request (retry after 900 s) as the strict-fetch response; fetch_strict/2 turns the 3-tuple into {:error, {:too_many_request, 900}} and the call handler replies with it \u2014 pinned in the calls section in the scenario's own error form. The parked poll then serves a plain online payload; one open online row, no await.",
+  "description": "Manual suspend whose strict fetch is rate-limited: twin of suspend_logging_api_error with too_many_request (retry after 900 s) as the strict-fetch response; fetch_strict/2 turns the 3-tuple into {:error, {:too_many_request, 900}} and the call handler replies with it — pinned in the calls section in the scenario's own error form. The planned poll stays and gets a plain online payload; one open online row, no await.",
   "events": [
     {
       "snapshot": true,
@@ -60,6 +60,7 @@
       }
     },
     {
+      "between_polls": true,
       "call": "suspend_logging"
     },
     {

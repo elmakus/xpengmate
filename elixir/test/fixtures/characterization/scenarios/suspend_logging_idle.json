@@ -7,7 +7,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'is suspendable when idling' (streaming): the declared suspend_logging call suspends an idle, parked vehicle through its strict fetch (:ok pinned in the calls section, suspended state in the MQTT state topic). The asleep terminal resumes the machine, so the replay does not end suspended.",
+  "description": "Logging of an idle, parked car is suspended between two polls (streaming), as usual: the vehicle asks for the data at once (:ok pinned in the calls section, suspended state in the MQTT state topic), the planned poll is dropped, and the next one comes 10 minutes after the call. In suspend_logging_idle_during_poll the call comes during a poll. The asleep terminal resumes the machine, so the replay does not end suspended.",
   "events": [
     {
       "request": "state",
@@ -71,6 +71,7 @@
       }
     },
     {
+      "between_polls": true,
       "call": "suspend_logging"
     },
     {

@@ -10,7 +10,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Conversion of 'cannot be suspended if any of the doors are open' (streaming): the declared suspend_logging call is rejected because the strict-fetch payload after the call carries the guard condition; the reply is pinned in the calls section and the vehicle stays online until the asleep terminal, reached from :online and therefore awaited.",
+  "description": "Conversion of 'cannot be suspended if any of the doors are open' (streaming): the declared suspend_logging call is rejected because the strict-fetch payload after the call carries the guard condition; the reply is pinned in the calls section, the planned poll stays, and the vehicle stays online until the asleep terminal, reached from :online and therefore awaited.",
   "events": [
     {
       "request": "state",
@@ -74,6 +74,7 @@
       }
     },
     {
+      "between_polls": true,
       "call": "suspend_logging"
     },
     {
