@@ -265,6 +265,14 @@ defmodule TeslaApi.Stream do
     # next connection is made, the stream is blind.
     unless match?({:local, :normal}, reason), do: state.receiver.({:blind, :connection})
 
+    # A remote close frame can carry a status code and payload, or no code.
+    reason =
+      case reason do
+        {:remote, :normal} -> {:remote, :closed}
+        {:remote, code, _message} when is_integer(code) -> {:remote, :closed}
+        other -> other
+      end
+
     case reason do
       {:local, :normal} ->
         Logger.debug(
