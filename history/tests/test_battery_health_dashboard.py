@@ -90,6 +90,15 @@ class BatteryHealth(unittest.TestCase):
         self.assertEqual(self.panel(14),[(None,None,None)])
         self.assertEqual(self.panel(32),[(None,)])
 
+    def test_owner_capacity_reference_80_is_not_an_estimate(self):
+        self.db.execute("UPDATE car_settings SET usable_kwh_new=80 WHERE id=20")
+        self.assertEqual(self.panel(13), [(80,None,None,None)])
+        self.assertEqual(self.panel(13,car=2), [(75,None,None,None)])
+        self.charge(1,8,10)
+        self.assertEqual(self.aux()["CurrentCapacity"],80)
+        self.assertEqual(self.panel(13)[0][:2], (80,80))
+        self.assertEqual(self.panel(13,car=3), [(None,None,None,None)])
+
     def test_recent_eligible_filtered_before_limit_and_tie(self):
         self.charge(1,10,10)
         self.assertEqual(self.aux()["CurrentCapacity"],100)

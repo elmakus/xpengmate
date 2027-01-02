@@ -194,6 +194,14 @@ class ReceiptTests(unittest.TestCase):
                 self.assertEqual(lookup_receipt(conn, vin, good_sha)["state"], "committed")
                 self.assertEqual(conn.execute("SELECT count(*) FROM drives d JOIN cars c ON c.id=d.car_id WHERE vin=%s", (vin,)).fetchone()[0], 1)
 
+    def test_group_import_reuses_verified_index_without_restaging(self):
+        from unittest.mock import patch
+        with patch("export_enrich._stage", side_effect=AssertionError("repeated ZIP staging")):
+            result = import_exports(self.dsn, self.vin, 80, [self.p])
+        self.assertTrue(result["ok"], result)
+        with psycopg.connect(self.dsn) as conn:
+            self.assertEqual(lookup_receipt(conn, self.vin, self.sha)["state"], "committed")
+
     def test_writer_retains_session_lock_across_commits_and_death_releases_it(self):
         ctx=multiprocessing.get_context("spawn")
         a,b=ctx.Pipe();p=ctx.Process(target=worker_lock,args=(self.dsn,b));p.start()

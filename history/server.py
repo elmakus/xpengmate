@@ -389,7 +389,7 @@ class HistoryService:
         return web.json_response(payload)
 
     def _list_imports(self, sha=None) -> list[dict[str, Any]]:
-        from export_receipts import lookup_receipt
+        from export_receipts import lookup_receipt, receipt_state
         vin=str(self._config.get("vin") or "").strip().upper()
         with psycopg.connect(DATABASE_URL,autocommit=True) as conn:
             if sha is not None:
@@ -397,11 +397,13 @@ class HistoryService:
             if not conn.execute("SELECT to_regclass('xpengmate_export_imports')").fetchone()[0]:
                 return []
             rows=conn.execute("""SELECT filename,sha256,timer_start,timer_end,samples,drives,charges,
-                                  tyre_hours,imported_at FROM xpengmate_export_imports WHERE upper(vin)=%s
+                                  tyre_hours,imported_at,vin,to_jsonb(r)->'verification'
+                                  FROM xpengmate_export_imports r WHERE upper(vin)=%s
                                   ORDER BY imported_at DESC LIMIT 100""",(vin,)).fetchall()
             return [dict(filename=name,sha256=digest,timer_start=lo,timer_end=hi,samples=n,
                          drives=d,charges=c,tyre_hours=t,imported_at=when.isoformat(),
-                         **lookup_receipt(conn,vin,digest)) for name,digest,lo,hi,n,d,c,t,when in rows]
+                         **receipt_state(vin,recorded_vin,proof))
+                    for name,digest,lo,hi,n,d,c,t,when,recorded_vin,proof in rows]
 
     async def handle_export_upload(self, request: "web.Request") -> "web.Response":
         if not self._config.get("vin"):

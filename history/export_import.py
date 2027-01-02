@@ -546,8 +546,8 @@ class Importer:
             self.tyre_updates = cur.rowcount
         self.store.checkpoint()
 
-    def enrich_from(self, paths: list[str]) -> None:
-        self.enriched += export_enrich.enrich(self.store, paths)
+    def enrich_from(self, paths: list[str], index) -> None:
+        self.enriched += export_enrich.enrich(self.store, paths, verified_vin=self.store.vin.upper(), staged_index=index)
 
     def backfill_links(self, drive, row):
         """Only this canonical session, no car-wide edits and no address lookup."""
@@ -709,7 +709,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                         item["path"]=str(stable)
                     sources=[i["path"] for i in group]
                     validate_destinations(locked,sources,vin)
-                    with parse_for_import(sources,verified_vin=vin) as (merged,samples), locked.transaction():
+                    with parse_for_import(sources,verified_vin=vin,with_index=True) as (merged,samples,index), locked.transaction():
                         if merged.held:
                             raise GroupHeld("conflicting_session_boundary")
                         imp=Importer(dsn,vin,usable_kwh,conn=locked)
@@ -730,7 +730,7 @@ def import_exports(dsn, vin, usable_kwh, paths, *, conn=None, retained=()):
                             raise GroupHeld("unproved_session_overlap")
                         imp.import_states(merged.online)
                         imp.import_tyres(merged.tyres)
-                        imp.enrich_from(sources)
+                        imp.enrich_from(sources,index)
                         # Verify every resulting session resolves to exactly one target
                         # or wholly contained previously known row, on this car.
                         targets={}

@@ -14,6 +14,7 @@ left with its battery fields NULL, exactly as it was imported.
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -96,18 +97,20 @@ def _nearest(db, timestamp, low, high, vin):
     return tuple(best)
 
 
-def enrich(store: Any, paths: str | list[str], *, verified_vin=None) -> int:
+def enrich(store: Any, paths: str | list[str], *, verified_vin=None, staged_index=None) -> int:
     """Only fill missing position fields; a sparse route cannot repair a drive summary."""
     files = [resolve_zip(paths)] if isinstance(paths, str) else paths
     matched = 0
-    # Only the optional snapshot path passes an already-verified, private copy.
+    # Reuse staging only for the already validated frozen group.
+    if staged_index is not None and verified_vin is None:
+        raise ValueError("unverified staged index")
     if verified_vin is None:
         from export_parser import validate_destinations
         validate_destinations(store.conn,files,store.vin)
         verified_vin=store.vin.upper()
     elif verified_vin != store.vin.upper():
         raise ValueError("destination vehicle mismatch")
-    with _stage(files,verified_vin=verified_vin) as db:
+    with (nullcontext(staged_index) if staged_index is not None else _stage(files,verified_vin=verified_vin)) as db:
         first, last = db.execute("SELECT min(t),max(t) FROM samples").fetchone()
         if first is None:
             return 0

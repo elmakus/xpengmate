@@ -29,9 +29,12 @@ def lookup_receipt(conn,vin,sha):
             if attempt:
                 return {"state":attempt[0],"reason":attempt[1],"retry":True}
         return {"state":"unknown","retry":True}
-    if not row[0] or row[0].strip().upper()!=vin.strip().upper():
+    return receipt_state(vin, *row)
+
+def receipt_state(vin, recorded_vin, verification):
+    if not recorded_vin or recorded_vin.strip().upper()!=vin.strip().upper():
         return {"state":"unverified","retry":False}
-    proof=row[1] or {}
+    proof=verification or {}
     if proof.get("version")!=1 or proof.get("stages")!=list(STAGES):
         return {"state":"legacy_unverified","retry":False}
     unresolved = proof.get("pending_corrections") or []

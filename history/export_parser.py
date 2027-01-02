@@ -723,7 +723,7 @@ def parse_zip(zip_path: str, *, verified_vin=None) -> ExportData:
 
 
 @contextmanager
-def parse_for_import(paths, *, report_conflict=None, verified_vin=None):
+def parse_for_import(paths, *, report_conflict=None, verified_vin=None, with_index=False):
     """Keep the existing staged sample index available for exact overlap evidence.
 
     A verified VIN may canonicalize masked aliases *after* destination validation.
@@ -735,7 +735,8 @@ def parse_for_import(paths, *, report_conflict=None, verified_vin=None):
             _segment(path, _ordered(db, i)) for i, path in enumerate(paths)
         ]
         merged = MergedExport(whole.vin, whole.drives, whole.charges, whole.tyres, whole.online, files, whole.conflicts, whole.held)
-        yield merged, lambda lo, hi: _ordered(db, bounds=(round(lo*1_000_000), round(hi*1_000_000)))
+        samples = lambda lo, hi: _ordered(db, bounds=(round(lo*1_000_000), round(hi*1_000_000)))
+        yield (merged, samples, db) if with_index else (merged, samples)
 
 
 def parse_files(paths: list[str], *, report_conflict=None, verified_vin=None) -> MergedExport:

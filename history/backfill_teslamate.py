@@ -123,12 +123,14 @@ class Backfill:
             cur.execute(
                 """
                 SELECT
-                    (SELECT id FROM positions
+                    (SELECT min(id) FROM (SELECT id FROM positions
                      WHERE car_id = %s AND date BETWEEN %s AND %s
-                     ORDER BY date ASC LIMIT 1),
-                    (SELECT id FROM positions
+                     ORDER BY date ASC FETCH FIRST 1 ROW WITH TIES) first
+                     HAVING count(*)=1),
+                    (SELECT min(id) FROM (SELECT id FROM positions
                      WHERE car_id = %s AND date BETWEEN %s AND %s
-                     ORDER BY date DESC LIMIT 1)
+                     ORDER BY date DESC FETCH FIRST 1 ROW WITH TIES) last
+                     HAVING count(*)=1)
                 """,
                 (self.car_id, start, end, self.car_id, start, end),
             )
@@ -208,24 +210,9 @@ class Backfill:
             positions = self._position_ids(start, end or start)
             if positions is None:
                 continue
-            first, _last = positions
-            offset = 0
-            if end is not None:
-                with self.conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        SELECT id FROM positions
-                        WHERE car_id = %s AND date BETWEEN %s AND %s
-                        ORDER BY abs(extract(epoch FROM date) - extract(epoch FROM %s::timestamp))
-                        LIMIT 1
-                        """,
-                        (self.car_id, start, end, end),
-                    )
-                    row = cur.fetchone()
-                    if row:
-                        offset = int(row[0])
+            first, last = positions
             start_ranges = self._position_ranges(first)
-            end_ranges = self._position_ranges(offset) if offset else start_ranges
+            end_ranges = self._position_ranges(last) if end is not None else start_ranges
             with self.conn.cursor() as cur:
                 cur.execute(
                     """
