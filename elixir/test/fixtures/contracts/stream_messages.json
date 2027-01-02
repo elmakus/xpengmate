@@ -1194,7 +1194,6 @@
     {
       "name": "a connection the server ends with a close frame is made again",
       "source": "RFC 6455, section 7.1.5: the connection close code",
-      "pins": "#6165: a close frame with a code raises, which takes the logger of the car down",
       "given": {
         "token": "access-1",
         "vehicle_id": 1000,
@@ -1207,16 +1206,18 @@
         ]
       },
       "expect": {
-        "crash": "CaseClauseError",
-        "logs": [
-          "[error] ** (CaseClauseError) no case clause matching:\n\n    {:remote, 1001, \"\"}\n\n$stacktrace"
-        ]
+        "result": [
+          {
+            "connects_again_after_s": 2,
+            "deliver": "blind: connection"
+          }
+        ],
+        "logs": ["[warning] WebSocket disconnected. Reconnecting …"]
       }
     },
     {
       "name": "a connection the server ends with a close frame without a code is made again",
       "source": "RFC 6455, section 7.1.5: a close frame may have no code",
-      "pins": "#6165: a close frame without a code raises, which takes the logger of the car down",
       "given": {
         "token": "access-1",
         "vehicle_id": 1000,
@@ -1229,10 +1230,13 @@
         ]
       },
       "expect": {
-        "crash": "CaseClauseError",
-        "logs": [
-          "[error] ** (CaseClauseError) no case clause matching:\n\n    {:remote, :normal}\n\n$stacktrace"
-        ]
+        "result": [
+          {
+            "connects_again_after_s": 2,
+            "deliver": "blind: connection"
+          }
+        ],
+        "logs": ["[warning] WebSocket disconnected. Reconnecting …"]
       }
     },
     {

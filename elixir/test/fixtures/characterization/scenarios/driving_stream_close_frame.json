@@ -11,7 +11,7 @@
     "vid": 1000,
     "vin": "5YJ3E1EA1KF000001"
   },
-  "description": "Pins #6165: Tesla's stream server ends the connection with a close frame in the middle of a drive, which crashes the connection and with it the vehicle, the drive stays open and a second one begins; the golden changes when that is fixed. The connection is made again like any other that is lost (see TeslaApi.Stream): apart from the crash, the run is that without the close frame.",
+  "description": "Regression for #6165: the server ends the connection with a close frame in the middle of a drive. The stream becomes blind and reconnects, and the same drive continues through subsequent stream and poll samples until parking. The logger does not crash or leave an open drive.",
   "events": [
     {
       "request": "state",
@@ -138,13 +138,6 @@
       }
     },
     {
-      "request": "state",
-      "vehicle": {
-        "display_name": "blue",
-        "state": "online"
-      }
-    },
-    {
       "between_polls": true,
       "stream": "1704067229000,60,10001,60,30,120,52.53,13.350144,15,D,240,230,120"
     },
@@ -253,7 +246,6 @@
       }
     }
   ],
-  "expect_restart": true,
   "settings": {
     "suspend_after_idle_min": 100000,
     "suspend_min": 100000,

@@ -166,6 +166,30 @@ defmodule TeslaApi.StreamTest do
       for _ <- results, do: assert_received({:received, {:blind, :connection}})
     end
 
+    @tag :capture_log
+    test "remote close frames reconnect with a blind stream and discard stale data" do
+      before = state(last_data: Stream.decode_frame!(@subscribed))
+
+      results =
+        [
+          {:remote, :normal},
+          {:remote, 1000, ""},
+          {:remote, 1011, "upstream streaming unavailable"}
+        ]
+        |> Enum.map(fn reason ->
+          Task.async(fn ->
+            Stream.handle_disconnect(%{reason: reason, attempt_number: 0}, before)
+          end)
+        end)
+        |> Task.await_many()
+
+      assert length(results) == 3
+      assert Enum.all?(results, &match?({:reconnect, %State{last_data: nil}}, &1))
+
+      for _ <- results, do: assert_received({:received, {:blind, :connection}})
+      refute_received {:received, _}
+    end
+
     test "not on closing a connection itself to replace it" do
       disconnect = %{reason: {:local, :normal}, attempt_number: 1}
 
